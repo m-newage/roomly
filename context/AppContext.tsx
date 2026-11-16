@@ -538,6 +538,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [refreshData]);
 
   const hasConflict = useCallback((roomId: string, startTime: Date, endTime: Date, excludeBookingId?: string): boolean => {
+    // VC Only bookings share one virtual room and never conflict with each other
+    if (rooms.find(r => r.id === roomId)?.isVirtual) return false;
     const start = startTime.getTime();
     const end = endTime.getTime();
 
@@ -558,7 +560,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       bs.endTime.getTime() > start
     );
     return blockedConflict;
-  }, [bookings, blockedSlots]);
+  }, [rooms, bookings, blockedSlots]);
 
   const addBooking = useCallback(async (bookingData: Omit<Booking, 'id' | 'userName' | 'userId'>, bookForUserId?: string, deferEmail?: boolean): Promise<string | null> => {
     if (!isRoleAllowed([UserRole.EMPLOYEE, UserRole.RECEPTION, UserRole.IT, UserRole.ADMINISTRATION, UserRole.ADMIN])) {
@@ -567,7 +569,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // Validate participants against room capacity
     const room = rooms.find(r => r.id === bookingData.roomId);
-    if (room && bookingData.participants > room.capacity) {
+    if (room && !room.isVirtual && bookingData.participants > room.capacity) {
       addNotification('warning', `Participants (${bookingData.participants}) exceed room capacity (${room.capacity}).`);
     }
 

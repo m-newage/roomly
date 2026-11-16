@@ -42,6 +42,8 @@ export interface Room {
   notifyEmail?: string;
   restricted?: boolean;
   allowedUserIds?: string[];
+  /** Reserved virtual room backing "VC Only" bookings (no physical room) — hidden from room lists, exempt from conflicts */
+  isVirtual?: boolean;
 }
 
 export interface ITRequirements {

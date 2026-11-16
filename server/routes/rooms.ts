@@ -3,6 +3,7 @@ import prisma from '../prisma.js';
 import { toFrontendRoom, toDbRoomType, toDbRoomBlock } from '../mappers.js';
 import { getClientIp } from '../utils/ip.js';
 import { requireRole } from '../middleware/auth.js';
+import { isVirtualRoomId } from '../virtualRoom.js';
 
 export const roomRoutes = Router();
 
@@ -53,6 +54,7 @@ roomRoutes.post('/', requireRole('ADMIN'), async (req: Request, res: Response) =
 // PUT /api/rooms/:id — Admin only
 roomRoutes.put('/:id', requireRole('ADMIN'), async (req, res) => {
   const id = String(req.params.id);
+  if (isVirtualRoomId(id)) { res.status(400).json({ error: 'The VC Only virtual room cannot be edited.' }); return; }
   const { name, type, block, capacity, facilities, imageUrl, notifyEmail, restricted, allowedUserIds } = req.body;
   const room = await prisma.room.update({
     where: { id },
@@ -77,6 +79,7 @@ roomRoutes.put('/:id', requireRole('ADMIN'), async (req, res) => {
 // DELETE /api/rooms/:id — Admin only
 roomRoutes.delete('/:id', requireRole('ADMIN'), async (req, res) => {
   const id = String(req.params.id);
+  if (isVirtualRoomId(id)) { res.status(400).json({ error: 'The VC Only virtual room cannot be deleted.' }); return; }
   const room = await prisma.room.findUnique({ where: { id } });
   if (!room) { res.status(404).json({ error: 'Room not found' }); return; }
 

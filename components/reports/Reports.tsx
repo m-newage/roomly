@@ -60,8 +60,9 @@ export const Reports: React.FC = () => {
 
   const activeBookings = filteredBookings.filter(b => b.status !== BookingStatus.CANCELLED);
 
-  // Room utilization
-  const roomUtilization = rooms.map(room => {
+  // Room utilization — physical rooms only (the VC Only virtual room isn't a space to utilise)
+  const physicalRooms = rooms.filter(r => !r.isVirtual);
+  const roomUtilization = physicalRooms.map(room => {
     const rb = activeBookings.filter(b => b.roomId === room.id);
     const hours = Math.round(rb.reduce((s, b) => s + (b.endTime.getTime() - b.startTime.getTime()) / 3600000, 0) * 10) / 10;
     return { name: room.name.length > 12 ? room.name.slice(0, 12) + '…' : room.name, bookings: rb.length, hours };
@@ -140,7 +141,7 @@ export const Reports: React.FC = () => {
   const allDates = new Set(activeBookings.map(b => format(b.startTime, 'yyyy-MM-dd')));
   const numDays = Math.max(allDates.size, 1);
   const maxPossibleHours = 10 * numDays;
-  const roomUtilizationPct = rooms.map(room => {
+  const roomUtilizationPct = physicalRooms.map(room => {
     const rb = activeBookings.filter(b => b.roomId === room.id);
     const hoursBooked = Math.round(rb.reduce((s, b) => s + (b.endTime.getTime() - b.startTime.getTime()) / 3600000, 0) * 10) / 10;
     const pct = Math.min(100, Math.round((hoursBooked / maxPossibleHours) * 100));
@@ -150,7 +151,7 @@ export const Reports: React.FC = () => {
 
   // Heatmap
   const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-  const heatmapData = rooms.map(room => ({
+  const heatmapData = physicalRooms.map(room => ({
     room,
     counts: WEEKDAYS.map((_, dow) => activeBookings.filter(b => b.roomId === room.id && b.startTime.getDay() === dow + 1).length),
   }));
@@ -227,7 +228,7 @@ export const Reports: React.FC = () => {
       <div className="print:hidden space-y-8">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
           <StatCard title="Total Bookings" value={totalBookings} icon={Calendar} color="bg-indigo-100 text-indigo-600" />
-          <StatCard title="Booked Hours" value={`${totalBookedHours}h`} sub={`across ${rooms.length} rooms`} icon={Clock} color="bg-purple-100 text-purple-600" />
+          <StatCard title="Booked Hours" value={`${totalBookedHours}h`} sub={`across ${physicalRooms.length} rooms`} icon={Clock} color="bg-purple-100 text-purple-600" />
           <StatCard title="Cancellation Rate" value={`${cancellationRate}%`} sub={`${cancelledBookings} of ${totalBookings}`} icon={AlertCircle} color="bg-red-100 text-red-600" />
           <StatCard title="IT Requests" value={itRequests.length} sub={`${itPending} pending`} icon={Monitor} color="bg-amber-100 text-amber-600" />
           <StatCard title="Service Requests" value={totalSR} sub={`${srPending} pending`} icon={Coffee} color="bg-orange-100 text-orange-600" />
@@ -491,7 +492,7 @@ export const Reports: React.FC = () => {
         <div className="grid grid-cols-3 gap-2 print-card">
           {[
             { label: 'Total Bookings', value: totalBookings, sub: `${cancelledBookings} cancelled` },
-            { label: 'Booked Hours', value: `${totalBookedHours}h`, sub: `across ${rooms.length} rooms` },
+            { label: 'Booked Hours', value: `${totalBookedHours}h`, sub: `across ${physicalRooms.length} rooms` },
             { label: 'Cancellation Rate', value: `${cancellationRate}%`, sub: `${cancelledBookings} of ${totalBookings}` },
             { label: 'IT Requests', value: itRequests.length, sub: `${itPending} pending` },
             { label: 'Service Requests', value: totalSR, sub: `${srPending} pending` },

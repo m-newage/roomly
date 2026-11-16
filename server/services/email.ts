@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 import prisma from '../prisma.js';
 import crypto from 'crypto';
+import { VIRTUAL_ROOM_BLOCK } from '../virtualRoom.js';
 
 export interface SmtpConfig {
   enabled: boolean;
@@ -345,6 +346,17 @@ async function getBlockEmails(blockName?: string): Promise<{ itEmails: string[];
     where: { name: blockName, active: true },
     select: { itEmail: true, receptionEmail: true, adminEmail: true },
   });
+  if (!blockConfig && blockName === VIRTUAL_ROOM_BLOCK) {
+    // VC Only bookings with no dedicated "Virtual" block configured: notify the IT lists of
+    // every active block so the IT task is never silently dropped. No reception/admin —
+    // there is no room to prepare or serve.
+    const allBlocks = await prisma.roomBlockConfig.findMany({ where: { active: true }, select: { itEmail: true } });
+    return {
+      itEmails: [...new Set(allBlocks.flatMap(b => splitEmails(b.itEmail)))],
+      receptionEmails: [],
+      adminEmails: [],
+    };
+  }
   if (!blockConfig) return null;
   return {
     itEmails: splitEmails(blockConfig.itEmail),

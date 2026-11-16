@@ -66,7 +66,10 @@ export const Dashboard: React.FC = () => {
   const currentlyOccupiedRoomIds = new Set(
     activeBookings.filter(b => b.startTime <= now && b.endTime > now).map(b => b.roomId)
   );
-  const availableRooms = rooms.filter(r => !currentlyOccupiedRoomIds.has(r.id)).length;
+  const physicalRooms = rooms.filter(r => !r.isVirtual);
+  const availableRooms = physicalRooms.filter(r => !currentlyOccupiedRoomIds.has(r.id)).length;
+  // Quick Book offers "VC Only" (no room, just a meeting link) first, then physical rooms
+  const quickBookRooms = [...rooms.filter(r => r.isVirtual), ...physicalRooms];
 
   // Current meeting (happening right now)
   const currentMeeting = myBookings.find(b => b.startTime <= now && b.endTime > now);
@@ -115,7 +118,7 @@ export const Dashboard: React.FC = () => {
 
   const statCards = [
     { title: "Today's Meetings", value: todaysBookings.length, subtitle: format(now, 'EEEE, MMM d'), icon: Calendar, gradient: 'from-indigo-500 to-indigo-600', bg: 'bg-indigo-50', text: 'text-indigo-600', delay: 0 },
-    { title: 'Rooms Available', value: availableRooms, subtitle: `of ${rooms.length} total`, icon: CheckCircle, gradient: 'from-teal-500 to-emerald-600', bg: 'bg-teal-50', text: 'text-teal-600', delay: 80 },
+    { title: 'Rooms Available', value: availableRooms, subtitle: `of ${physicalRooms.length} total`, icon: CheckCircle, gradient: 'from-teal-500 to-emerald-600', bg: 'bg-teal-50', text: 'text-teal-600', delay: 80 },
     ...(currentUser.role === UserRole.IT
       ? [{ title: 'Pending IT Tasks', value: pendingITTasks.length, subtitle: pendingITTasks.length > 0 ? 'needs attention' : 'all clear', icon: Monitor, gradient: 'from-amber-500 to-indigo-500', bg: 'bg-amber-50', text: 'text-amber-600', delay: 160 }]
       : [{ title: 'My Upcoming', value: myUpcoming.length, subtitle: 'upcoming meetings', icon: Clock, gradient: 'from-blue-500 to-cyan-500', bg: 'bg-blue-50', text: 'text-blue-600', delay: 160 }]
@@ -288,7 +291,7 @@ export const Dashboard: React.FC = () => {
                       return rect ? { top: rect.bottom + 4, left: rect.left, width: rect.width } : {};
                     })()}
                   >
-                    {rooms.map(r => (
+                    {quickBookRooms.map(r => (
                       <button
                         key={r.id}
                         type="button"
@@ -301,7 +304,11 @@ export const Dashboard: React.FC = () => {
                           <div className={`w-2 h-2 rounded-full flex-shrink-0 ${r.id === selectedRoomId ? 'bg-indigo-500' : 'bg-slate-300'}`} />
                           <span className="truncate">{r.name}</span>
                         </div>
-                        <span className={`text-xs flex-shrink-0 px-1.5 py-0.5 rounded-md ${r.id === selectedRoomId ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-100 text-slate-500'}`}>{r.capacity} seats</span>
+                        {r.isVirtual ? (
+                          <span className={`text-xs flex-shrink-0 px-1.5 py-0.5 rounded-md flex items-center gap-1 ${r.id === selectedRoomId ? 'bg-indigo-100 text-indigo-600' : 'bg-violet-50 text-violet-600'}`}><Video size={11} /> Link only</span>
+                        ) : (
+                          <span className={`text-xs flex-shrink-0 px-1.5 py-0.5 rounded-md ${r.id === selectedRoomId ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-100 text-slate-500'}`}>{r.capacity} seats</span>
+                        )}
                       </button>
                     ))}
                   </div>

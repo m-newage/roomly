@@ -93,6 +93,7 @@ For Windows SSO, the identity of the signed-in user must reach Node. ARR does no
 - Copy `web.config` and `_authbridge/` to the site root manually. The deploy script does not.
 - Enable Windows Authentication only on the `_authbridge` location. Leave Anonymous enabled elsewhere.
 - Keep `<httpErrors existingResponse="PassThrough" />` in `web.config`. Without it IIS replaces the `WWW-Authenticate` challenge with a generic error page.
+- If other sites on the same server add `HTTP_X_FORWARDED_PROTO` to the server-level `allowedServerVariables`, the duplicate makes every request fail with `500.50`. The `<remove>` before the `<add>` in `web.config` prevents this.
 - Register a Kerberos SPN for the site host name on the server's computer account, or authentication falls back to NTLM and can fail with generic "wrong password" errors.
 - Enable LDAP in Admin > LDAP Settings. The negotiate route uses it to resolve users.
 

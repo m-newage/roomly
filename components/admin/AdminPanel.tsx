@@ -10,6 +10,7 @@ import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Badge } from '../ui/Badge';
 import { Card, CardBody } from '../ui/Card';
+import { MAINTENANCE_PREFIX, isMaintenanceReason } from '../../utils/blockedSlots';
 
 type AdminTab = 'rooms' | 'blocks' | 'facilities';
 
@@ -28,9 +29,11 @@ export const AdminPanel: React.FC = () => {
 
   // Block slot form
   const [blockRoomId, setBlockRoomId] = useState('');
+  const [blockType, setBlockType] = useState<'block' | 'maintenance'>('block');
   const [blockDate, setBlockDate] = useState('');
-  const [blockStartHour, setBlockStartHour] = useState(9);
-  const [blockDuration, setBlockDuration] = useState(1);
+  const [blockStartTime, setBlockStartTime] = useState('09:00');
+  const [blockEndDate, setBlockEndDate] = useState('');
+  const [blockEndTime, setBlockEndTime] = useState('10:00');
   const [blockReason, setBlockReason] = useState('');
   const [showBlockForm, setShowBlockForm] = useState(false);
 
@@ -46,9 +49,11 @@ export const AdminPanel: React.FC = () => {
   const [deleteFacilityTarget, setDeleteFacilityTarget] = useState<Facility | null>(null);
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return rooms;
+    // The VC Only virtual room is system-managed — not editable/deletable here
+    const physical = rooms.filter(r => !r.isVirtual);
+    if (!search.trim()) return physical;
     const q = search.toLowerCase();
-    return rooms.filter(r =>
+    return physical.filter(r =>
       r.name.toLowerCase().includes(q) ||
       r.block.toLowerCase().includes(q) ||
       r.type.toLowerCase().includes(q)
@@ -91,15 +96,44 @@ export const AdminPanel: React.FC = () => {
     }));
   };
 
+  const blockStart = blockDate && blockStartTime ? new Date(`${blockDate}T${blockStartTime}:00`) : null;
+  const blockEnd = blockEndDate && blockEndTime ? new Date(`${blockEndDate}T${blockEndTime}:00`) : null;
+  const blockRangeInvalid = !!blockStart && !!blockEnd && blockEnd.getTime() <= blockStart.getTime();
+
+  const handleBlockStartDate = (value: string) => {
+    setBlockDate(value);
+    if (!blockEndDate || blockEndDate < value) setBlockEndDate(value);
+  };
+
+  const applyBlockPreset = (hours: number | 'day') => {
+    if (!blockStart) return;
+    let end: Date;
+    if (hours === 'day') {
+      blockStart.setHours(0, 0, 0, 0);
+      setBlockStartTime('00:00');
+      end = new Date(blockStart.getTime());
+      end.setDate(end.getDate() + 1);
+    } else {
+      end = addHours(blockStart, hours);
+    }
+    setBlockEndDate(format(end, 'yyyy-MM-dd'));
+    setBlockEndTime(format(end, 'HH:mm'));
+  };
+
   const handleBlockSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!blockRoomId || !blockDate || !blockReason.trim()) return;
-    const start = new Date(`${blockDate}T${String(blockStartHour).padStart(2, '0')}:00:00`);
-    const end = addHours(start, blockDuration);
-    addBlockedSlot({ roomId: blockRoomId, startTime: start, endTime: end, reason: blockReason.trim(), blockedBy: currentUser.name });
+    if (!blockRoomId || !blockStart || !blockEnd || blockRangeInvalid) return;
+    const note = blockReason.trim();
+    if (blockType === 'block' && !note) return;
+    const reason = blockType === 'maintenance' ? (note ? `${MAINTENANCE_PREFIX}: ${note}` : MAINTENANCE_PREFIX) : note;
+    addBlockedSlot({ roomId: blockRoomId, startTime: blockStart, endTime: blockEnd, reason, blockedBy: currentUser.name });
     setBlockRoomId('');
     setBlockDate('');
+    setBlockEndDate('');
+    setBlockStartTime('09:00');
+    setBlockEndTime('10:00');
     setBlockReason('');
+    setBlockType('block');
     setShowBlockForm(false);
   };
 
@@ -163,7 +197,7 @@ export const AdminPanel: React.FC = () => {
             onClick={() => setShowBlockForm(!showBlockForm)}
             icon={<ShieldBan size={18} />}
           >
-            {showBlockForm ? 'Hide Block Form' : 'Block Room'}
+            {showBlockForm ? 'Hide Block Form' : 'Block / Maintenance'}
           </Button>
           <Button
             onClick={() => { setShowAddRoom(!showAddRoom); if (!newRoom.block && activeBlocks.length) setNewRoom(r => ({ ...r, block: activeBlocks[0].name })); }}
@@ -251,21 +285,54 @@ export const AdminPanel: React.FC = () => {
       {showBlockForm && (
         <Card className="mb-6 border-amber-200 bg-amber-50">
           <CardBody>
-            <h3 className="font-bold text-amber-900 mb-4 flex items-center gap-2"><ShieldBan size={18} /> Block Room Time Slot</h3>
-            <form onSubmit={handleBlockSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
-              <Select label="Room" value={blockRoomId} onChange={e => setBlockRoomId(e.target.value)} required options={[{ value: '', label: 'Select room' }, ...rooms.map(r => ({ value: r.id, label: r.name }))]} />
-              <Input label="Date" type="date" value={blockDate} onChange={e => setBlockDate(e.target.value)} required />
-              <Select label="Start Hour" value={blockStartHour} onChange={e => setBlockStartHour(Number(e.target.value))} options={Array.from({ length: 10 }, (_, i) => i + 8).map(h => ({ value: h.toString(), label: `${h}:00` }))} />
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Duration & Reason</label>
-                <div className="flex gap-2">
-                  <select value={blockDuration} onChange={e => setBlockDuration(Number(e.target.value))} className="w-20 px-2 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-colors">
-                    {[1, 2, 3, 4].map(d => <option key={d} value={d}>{d}h</option>)}
-                  </select>
-                  <input type="text" placeholder="Reason" value={blockReason} onChange={e => setBlockReason(e.target.value)} required className="flex-1 px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-colors" />
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="font-bold text-amber-900 flex items-center gap-2">
+                {blockType === 'maintenance' ? <Wrench size={18} /> : <ShieldBan size={18} />}
+                {blockType === 'maintenance' ? 'Schedule Room Maintenance' : 'Block Room Time Slot'}
+              </h3>
+              <div className="inline-flex bg-amber-100/60 p-1 rounded-lg">
+                {([['block', 'Block', <ShieldBan size={14} key="b" />], ['maintenance', 'Maintenance', <Wrench size={14} key="m" />]] as const).map(([key, label, icon]) => (
+                  <button key={key} type="button" onClick={() => setBlockType(key)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${blockType === key ? 'bg-white text-amber-800 shadow-sm' : 'text-amber-700 hover:text-amber-900'}`}>
+                    {icon} {label}
+                  </button>
+                ))}
               </div>
-              <Button type="submit" className="w-full bg-amber-600 hover:bg-amber-700">Block Slot</Button>
+            </div>
+            <form onSubmit={handleBlockSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4 items-end">
+                <div className="xl:col-span-1">
+                  <Select label="Room" value={blockRoomId} onChange={e => setBlockRoomId(e.target.value)} required options={[{ value: '', label: 'Select room' }, ...rooms.filter(r => !r.isVirtual).map(r => ({ value: r.id, label: r.name }))]} />
+                </div>
+                <Input label="From date" type="date" value={blockDate} onChange={e => handleBlockStartDate(e.target.value)} required />
+                <Input label="From time" type="time" step={900} value={blockStartTime} onChange={e => setBlockStartTime(e.target.value)} required />
+                <Input label="To date" type="date" min={blockDate || undefined} value={blockEndDate} onChange={e => setBlockEndDate(e.target.value)} required />
+                <Input label="To time" type="time" step={900} value={blockEndTime} onChange={e => setBlockEndTime(e.target.value)} required />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-500 mr-1">Quick duration:</span>
+                {([[1, '1 hour'], [2, '2 hours'], [4, '4 hours'], [8, '8 hours'], ['day', 'Full day']] as const).map(([v, label]) => (
+                  <button key={label} type="button" disabled={!blockStart} onClick={() => applyBlockPreset(v)}
+                    className="px-2.5 py-1 text-xs font-medium rounded-full border border-amber-300 text-amber-800 bg-white hover:bg-amber-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                    {label}
+                  </button>
+                ))}
+                {blockRangeInvalid && <span className="text-xs font-medium text-red-600 ml-2">End must be after start</span>}
+              </div>
+              <div className="flex flex-col md:flex-row gap-4 md:items-end">
+                <div className="flex-1">
+                  <Input
+                    label={blockType === 'maintenance' ? 'Maintenance details (optional)' : 'Reason'}
+                    placeholder={blockType === 'maintenance' ? 'e.g. AC servicing, projector repair' : 'Reason for blocking'}
+                    value={blockReason}
+                    onChange={e => setBlockReason(e.target.value)}
+                    required={blockType === 'block'}
+                  />
+                </div>
+                <Button type="submit" disabled={blockRangeInvalid} className="md:w-auto px-6 bg-amber-600 hover:bg-amber-700">
+                  {blockType === 'maintenance' ? 'Schedule Maintenance' : 'Block Slot'}
+                </Button>
+              </div>
             </form>
           </CardBody>
         </Card>
@@ -278,16 +345,20 @@ export const AdminPanel: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {blockedSlots.map(bs => {
               const room = rooms.find(r => r.id === bs.roomId);
+              const maint = isMaintenanceReason(bs.reason);
+              const sameDay = format(bs.startTime, 'yyyy-MM-dd') === format(bs.endTime, 'yyyy-MM-dd');
               return (
-                <div key={bs.id} className="bg-red-50 border border-red-200 rounded-lg p-3 flex justify-between items-center">
+                <div key={bs.id} className={`${maint ? 'bg-amber-50 border-amber-200' : 'bg-red-50 border-red-200'} border rounded-lg p-3 flex justify-between items-center`}>
                   <div>
-                    <p className="text-sm font-semibold text-red-800">{room?.name}</p>
-                    <p className="text-xs text-red-600 flex items-center gap-1">
-                      <Clock size={12} /> {format(bs.startTime, 'MMM d, h:mm a')} - {format(bs.endTime, 'h:mm a')}
+                    <p className={`text-sm font-semibold ${maint ? 'text-amber-800' : 'text-red-800'} flex items-center gap-1.5`}>
+                      {maint && <Wrench size={13} />} {room?.name}
                     </p>
-                    <p className="text-xs text-red-500 mt-0.5">{bs.reason}</p>
+                    <p className={`text-xs ${maint ? 'text-amber-700' : 'text-red-600'} flex items-center gap-1`}>
+                      <Clock size={12} /> {format(bs.startTime, 'MMM d, h:mm a')} - {format(bs.endTime, sameDay ? 'h:mm a' : 'MMM d, h:mm a')}
+                    </p>
+                    <p className={`text-xs ${maint ? 'text-amber-600' : 'text-red-500'} mt-0.5`}>{bs.reason}</p>
                   </div>
-                  <button onClick={() => removeBlockedSlot(bs.id)} className="p-1.5 text-red-400 hover:text-red-700 hover:bg-red-100 rounded transition-colors" title="Remove block">
+                  <button onClick={() => removeBlockedSlot(bs.id)} className={`p-1.5 ${maint ? 'text-amber-500 hover:text-amber-800 hover:bg-amber-100' : 'text-red-400 hover:text-red-700 hover:bg-red-100'} rounded transition-colors`} title="Remove block">
                     <ShieldOff size={16} />
                   </button>
                 </div>

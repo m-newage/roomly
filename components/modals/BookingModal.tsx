@@ -2,10 +2,11 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useApp } from '../../context/AppContext';
 import { Room, Booking, BookingStatus, UserRole, ManagedUser, ServiceCategory, ServiceRequest, SERVICE_ITEMS, SERVICE_CATEGORY_LABELS, BookingAttachment, RecurrenceFrequency, RecurrenceRule } from '../../types';
 import { format, addHours, addWeeks, addMonths, addDays } from 'date-fns';
-import { X, Calendar, Clock, Monitor, CheckCircle, User, Briefcase, AlertTriangle, Mail, Plus, XCircle, MapPin, Users, ChevronDown, Search, Loader2, Coffee, Package, Paperclip, FileText, Trash2, Repeat } from 'lucide-react';
+import { X, Calendar, Clock, Monitor, CheckCircle, User, Briefcase, AlertTriangle, Mail, Plus, XCircle, MapPin, Users, ChevronDown, Search, Loader2, Coffee, Package, Paperclip, FileText, Trash2, Repeat, Video } from 'lucide-react';
 import { DatePicker } from '../shared/DatePicker';
 import { usersApi, bookingsApi, attachmentsApi } from '../../services/api';
 import { isValidUrl } from '../../utils/url';
+import { isMaintenanceReason } from '../../utils/blockedSlots';
 
 interface BookingModalProps {
   isOpen: boolean;
@@ -19,7 +20,9 @@ interface BookingModalProps {
 export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelectedRoom, preSelectedTime, existingBooking, cloneFrom }) => {
   const { addBooking, addRecurringBookings, editBooking, rooms, bookings, blockedSlots, companies, departments, managedUsers, currentUser, settings, vcAvailability, updateUserEmail, addNotification, refreshBooking } = useApp();
   const isPrivileged = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.IT].includes(currentUser.role);
-  const bookableRooms = rooms.filter(r => !r.restricted || isPrivileged || r.allowedUserIds?.includes(currentUser.id));
+  const bookableRooms = rooms.filter(r => !r.isVirtual && (!r.restricted || isPrivileged || r.allowedUserIds?.includes(currentUser.id)));
+  // Reserved virtual room for "VC Only" requests (just a meeting link, no physical room)
+  const virtualRoom = rooms.find(r => r.isVirtual);
   const isEditMode = !!existingBooking;
   const canBookOnBehalf = [UserRole.IT, UserRole.RECEPTION, UserRole.ADMINISTRATION, UserRole.ADMIN].includes(currentUser.role);
 
@@ -80,6 +83,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   const [selectedRoomId, setSelectedRoomId] = useState(preSelectedRoom.id);
   const [roomDropdownOpen, setRoomDropdownOpen] = useState(false);
   const selectedRoom = rooms.find(r => r.id === selectedRoomId) || preSelectedRoom;
+  const isVcOnly = !!selectedRoom.isVirtual;
 
   // Sync time fields when preSelectedTime changes (different slot clicked)
   useEffect(() => {
@@ -98,20 +102,32 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   const computedEndTime = addHours(computedStartTime, duration);
 
   // Live conflict detection
+  // VC Only bookings share the virtual room and never conflict with each other
   const conflictingBookings = bookings.filter(b =>
+    !isVcOnly &&
     b.roomId === selectedRoomId &&
     b.status !== BookingStatus.CANCELLED &&
     b.id !== existingBooking?.id &&
     b.startTime.getTime() < computedEndTime.getTime() &&
     b.endTime.getTime() > computedStartTime.getTime()
   );
-  const hasBlockedConflict = blockedSlots.some(bs =>
+  const conflictingBlockedSlots = isVcOnly ? [] : blockedSlots.filter(bs =>
     bs.roomId === selectedRoomId &&
     bs.startTime.getTime() < computedEndTime.getTime() &&
     bs.endTime.getTime() > computedStartTime.getTime()
   );
+  const hasBlockedConflict = conflictingBlockedSlots.length > 0;
+  const blockedConflictIsMaintenance = hasBlockedConflict && conflictingBlockedSlots.every(bs => isMaintenanceReason(bs.reason));
   const hasOverlap = conflictingBookings.length > 0 || hasBlockedConflict;
   const isPastTime = computedStartTime.getTime() < Date.now();
+  const startMinutes = computedStartTime.getHours() * 60 + computedStartTime.getMinutes();
+  const endMinutes = computedEndTime.getHours() * 60 + computedEndTime.getMinutes();
+  const isOutOfOfficeHours =
+    !isNaN(computedStartTime.getTime()) &&
+    (startMinutes < 10 * 60 ||
+      startMinutes > 19 * 60 ||
+      endMinutes > 19 * 60 ||
+      computedEndTime.getDate() !== computedStartTime.getDate());
 
   const [company, setCompany] = useState('');
   const [department, setDepartment] = useState('');
@@ -142,6 +158,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   const COMBINED_SIZE_LIMIT = 20 * 1024 * 1024; // 20 MB combined total
 
   const [vcRequired, setVcRequired] = useState(false);
+  // A VC Only request always needs VC - derived rather than stored, so no form reset can clear it
+  const effectiveVcRequired = vcRequired || isVcOnly;
   const [createMeetingLink, setCreateMeetingLink] = useState(true);
   const [existingLink, setExistingLink] = useState('');
   const [platform, setPlatform] = useState<'Teams' | 'Zoom' | 'Google Meet' | 'Webex' | undefined>(undefined);
@@ -367,9 +385,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
     }
   }, [existingBooking]);
 
+  // Surface the VC options straight away when "VC Only" is chosen
+  useEffect(() => {
+    if (isOpen && isVcOnly) setItSectionOpen(true);
+  }, [isOpen, isVcOnly]);
+
   if (!isOpen) return null;
 
-  const capacityExceeded = participants > selectedRoom.capacity;
+  const capacityExceeded = !isVcOnly && participants > selectedRoom.capacity;
   const isCompletedBooking = isEditMode && (
     existingBooking?.status === BookingStatus.COMPLETED ||
     (existingBooking?.startTime && new Date(existingBooking.startTime).getTime() < Date.now())
@@ -387,10 +410,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
     if (!department.trim()) e.department = 'Department is required';
     if (!chairPerson.trim()) e.chairPerson = 'Chair person is required';
     if (participants < 1) e.participants = 'At least 1 participant required';
-    if (vcRequired && !createMeetingLink && existingLink && !isValidUrl(existingLink)) {
+    if (effectiveVcRequired && !createMeetingLink && existingLink && !isValidUrl(existingLink)) {
       e.existingLink = 'Please enter a valid URL (https://...)';
     }
-    if (vcRequired && createMeetingLink && !platform) {
+    if (effectiveVcRequired && createMeetingLink && !platform) {
       e.platform = 'Please select a platform';
     }
     // Enforce maxAdvanceBookingDays
@@ -480,7 +503,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
       participants,
       notifyEmails,
       itRequirements: {
-        vcRequired,
+        vcRequired: effectiveVcRequired,
         createMeetingLink,
         // Explicit null (not undefined) for the side that doesn't apply to the selected mode — undefined
         // keys are dropped by JSON.stringify, so the server never clears a stale value left over from
@@ -493,7 +516,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
         // Preserve IT status and generated link on edit — don't reset to PENDING if IT already completed
         status: isEditMode && existingBooking?.itRequirements?.status
           ? existingBooking.itRequirements.status
-          : (vcRequired || avSetup || supportStandby) ? 'PENDING' as const : 'COMPLETED' as const,
+          : (effectiveVcRequired || avSetup || supportStandby) ? 'PENDING' as const : 'COMPLETED' as const,
         // Meeting number/password are owned by whichever mode is active: the booker's own credentials
         // when they provided their own link, or IT's when a link is generated for them.
         meetingNumber: !createMeetingLink
@@ -504,7 +527,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
           : (isEditMode ? (existingBooking?.itRequirements?.meetingPassword ?? null) : null),
         generatedLink: (isEditMode && createMeetingLink) ? (existingBooking?.itRequirements?.generatedLink ?? null) : null,
       },
-      serviceRequests: (Object.entries(selectedServices)
+      // No room -> nothing to serve food/stationery to (the Administration Services section is hidden)
+      serviceRequests: (isVcOnly ? [] : Object.entries(selectedServices)
         .filter(([_, v]) => v.enabled && v.items.length > 0)
         .map(([cat, v]) => {
           const timeParts = Object.entries(v.itemTimes)
@@ -618,12 +642,20 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
             <div>
               <h3 className="text-lg font-bold">{isEditMode ? 'Edit Booking' : 'New Booking'}</h3>
               <div className="flex items-center gap-3 mt-2 text-indigo-100 text-sm">
-                <span className="flex items-center gap-1.5 bg-white/15 backdrop-blur-sm px-2.5 py-1 rounded-lg">
-                  <MapPin size={13} /> {selectedRoom.name}
-                </span>
-                <span className="flex items-center gap-1.5 bg-white/15 backdrop-blur-sm px-2.5 py-1 rounded-lg">
-                  <Users size={13} /> {selectedRoom.capacity} seats
-                </span>
+                {isVcOnly ? (
+                  <span className="flex items-center gap-1.5 bg-white/15 backdrop-blur-sm px-2.5 py-1 rounded-lg">
+                    <Video size={13} /> VC Only &mdash; no room
+                  </span>
+                ) : (
+                  <>
+                    <span className="flex items-center gap-1.5 bg-white/15 backdrop-blur-sm px-2.5 py-1 rounded-lg">
+                      <MapPin size={13} /> {selectedRoom.name}
+                    </span>
+                    <span className="flex items-center gap-1.5 bg-white/15 backdrop-blur-sm px-2.5 py-1 rounded-lg">
+                      <Users size={13} /> {selectedRoom.capacity} seats
+                    </span>
+                  </>
+                )}
               </div>
             </div>
             <button onClick={onClose} className="p-1.5 hover:bg-white/20 rounded-lg transition-colors">
@@ -667,9 +699,19 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                           <strong className="font-bold text-amber-900">{cb.title}</strong> ({format(cb.startTime, 'h:mm a')} – {format(cb.endTime, 'h:mm a')})
                         </li>
                       ))}
-                      {hasBlockedConflict && <li className="text-amber-700 text-xs">Blocked slot in this range</li>}
+                      {hasBlockedConflict && <li className="text-amber-700 text-xs">{blockedConflictIsMaintenance ? 'Room under maintenance in this range' : 'Blocked slot in this range'}</li>}
                     </ul>
                   </div>
+                </div>
+              )}
+
+              {/* Out of Office Hours Warning */}
+              {isOutOfOfficeHours && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center gap-2.5">
+                  <div className="p-1.5 bg-amber-100 rounded-lg flex-shrink-0">
+                    <AlertTriangle size={14} className="text-amber-600" />
+                  </div>
+                  <p className="text-sm text-amber-700 font-medium">Selected time is out of office hours (10 AM – 7 PM).</p>
                 </div>
               )}
 
@@ -704,11 +746,27 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                     </button>
                     {roomDropdownOpen && (
                       <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden max-h-52 overflow-y-auto">
+                        {virtualRoom && (
+                          <button
+                            type="button"
+                            onClick={() => { setSelectedRoomId(virtualRoom.id); setRoomDropdownOpen(false); }}
+                            className={`w-full px-3 py-2.5 text-left text-sm flex items-center justify-between gap-2 transition-colors border-b border-slate-100 ${
+                              isVcOnly ? 'bg-indigo-50 text-indigo-700 font-medium' : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Video size={14} className={`flex-shrink-0 ${isVcOnly ? 'text-indigo-500' : 'text-violet-500'}`} />
+                              <span className="truncate">VC Only &mdash; no room needed</span>
+                            </div>
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded-md flex-shrink-0 ${isVcOnly ? 'bg-indigo-100 text-indigo-600' : 'bg-violet-50 text-violet-600'}`}>Link only</span>
+                          </button>
+                        )}
                         {bookableRooms.map(r => (
                           <button
                             key={r.id}
                             type="button"
-                            onClick={() => { setSelectedRoomId(r.id); setRoomDropdownOpen(false); }}
+                            // Moving from VC Only to a real room keeps the VC request the user already filled in
+                            onClick={() => { if (isVcOnly) setVcRequired(true); setSelectedRoomId(r.id); setRoomDropdownOpen(false); }}
                             className={`w-full px-3 py-2.5 text-left text-sm flex items-center justify-between gap-2 transition-colors ${
                               r.id === selectedRoomId
                                 ? 'bg-indigo-50 text-indigo-700 font-medium'
@@ -726,6 +784,12 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                           </button>
                         ))}
                       </div>
+                    )}
+                    {isVcOnly && (
+                      <p className="text-[11px] text-violet-600 mt-1.5 flex items-start gap-1.5">
+                        <Video size={12} className="mt-0.5 flex-shrink-0" />
+                        No room will be reserved &mdash; IT will arrange the meeting link. Need a room later? Edit this booking and pick one.
+                      </p>
                     )}
                   </div>
                   <div>
@@ -1197,16 +1261,16 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                 <span className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                   <Monitor size={15} className="text-indigo-500" />
                   IT & VC Requirements
-                  {(vcRequired || avSetup || supportStandby) && <span className="w-2 h-2 bg-indigo-500 rounded-full" />}
+                  {(effectiveVcRequired || avSetup || supportStandby) && <span className="w-2 h-2 bg-indigo-500 rounded-full" />}
                 </span>
                 <ChevronDown size={16} className={`text-slate-400 transition-transform ${itSectionOpen ? 'rotate-180' : ''}`} />
               </button>
               {itSectionOpen && <div className="p-4 border-t border-slate-200 space-y-3">
                 {/* VC Required */}
-                <label className="flex items-center gap-3 cursor-pointer group p-2 rounded-lg hover:bg-slate-50 -mx-2 transition-colors">
+                <label className={`flex items-center gap-3 group p-2 rounded-lg -mx-2 transition-colors ${isVcOnly ? 'cursor-default' : 'cursor-pointer hover:bg-slate-50'}`}>
                   <div className="relative flex items-center">
-                    <input type="checkbox" checked={vcRequired} onChange={(e) => setVcRequired(e.target.checked)}
-                      className="peer h-5 w-5 cursor-pointer appearance-none rounded-md border border-slate-300 transition-all checked:border-indigo-600 checked:bg-indigo-600"
+                    <input type="checkbox" checked={effectiveVcRequired} disabled={isVcOnly} onChange={(e) => setVcRequired(e.target.checked)}
+                      className="peer h-5 w-5 cursor-pointer disabled:cursor-default appearance-none rounded-md border border-slate-300 transition-all checked:border-indigo-600 checked:bg-indigo-600"
                     />
                     <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-white opacity-0 peer-checked:opacity-100">
                       <CheckCircle size={14} />
@@ -1214,11 +1278,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                   </div>
                   <div>
                     <span className="font-medium text-sm text-slate-800">Video Conferencing</span>
-                    <p className="text-[10px] text-slate-400">Request VC setup for this meeting</p>
+                    <p className="text-[10px] text-slate-400">{isVcOnly ? 'Required for VC Only requests' : 'Request VC setup for this meeting'}</p>
                   </div>
                 </label>
 
-                {vcRequired && (
+                {effectiveVcRequired && (
                   <div className="p-3 bg-indigo-50/50 rounded-xl border border-indigo-100 space-y-3">
                     <div className="flex flex-wrap gap-2">
                       <label className={`flex items-center gap-2 cursor-pointer px-3 py-2 rounded-lg border transition-all text-sm ${createMeetingLink ? 'border-indigo-300 bg-indigo-50 text-indigo-700 font-medium' : 'border-slate-200 text-slate-600 hover:border-indigo-200'}`}>
@@ -1322,8 +1386,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
               </div>}
             </div>
 
-            {/* Administration Services — collapsible */}
-            <div className="border border-slate-200 dark:border-slate-600 rounded-xl overflow-hidden">
+            {/* Administration Services — collapsible (hidden for VC Only: no room to serve) */}
+            {!isVcOnly && <div className="border border-slate-200 dark:border-slate-600 rounded-xl overflow-hidden">
               <button type="button"
                 onClick={() => setServicesSectionOpen(!servicesSectionOpen)}
                 className="w-full px-4 py-3 flex items-center justify-between bg-slate-50 dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors"
@@ -1498,7 +1562,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                   })}
                 </div>
               )}
-            </div>
+            </div>}
 
             {/* ── Recurrence Section (new bookings only) ─────────────────────── */}
             {!isEditMode && (

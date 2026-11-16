@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { Room, Booking, BookingStatus, UserRole } from '../../types';
 import { format, addDays, isSameDay, getHours, startOfWeek } from 'date-fns';
-import { ChevronLeft, ChevronRight, MapPin, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPin, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff, Wrench } from 'lucide-react';
+import { isMaintenanceReason } from '../../utils/blockedSlots';
 import { BookingModal } from '../modals/BookingModal';
 import { BookingDetail } from '../bookings/BookingDetail';
 
@@ -85,6 +86,7 @@ export const CalendarView: React.FC = () => {
   }, [viewMode, showAllHours]);
 
   const filteredRooms = rooms.filter(r => {
+    if (r.isVirtual) return false;
     // Hide restricted rooms the current user cannot book
     const isPrivileged = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.IT].includes(currentUser.role);
     if (r.restricted && !isPrivileged && !r.allowedUserIds?.includes(currentUser.id)) return false;
@@ -122,15 +124,17 @@ export const CalendarView: React.FC = () => {
     );
   };
 
-  const isSlotBlocked = (room: Room, hour: number, date: Date): boolean => {
+  const getBlockedSlotFor = (room: Room, hour: number, date: Date) => {
     const slotStart = setDateHours(date, hour).getTime();
     const slotEnd = setDateHours(date, hour + 1).getTime();
-    return blockedSlots.some(bs =>
+    return blockedSlots.find(bs =>
       bs.roomId === room.id &&
       bs.startTime.getTime() < slotEnd &&
       bs.endTime.getTime() > slotStart
     );
   };
+
+  const isSlotBlocked = (room: Room, hour: number, date: Date): boolean => !!getBlockedSlotFor(room, hour, date);
 
   const canViewAllBookings = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.IT, UserRole.ADMINISTRATION].includes(currentUser.role);
 
@@ -249,7 +253,9 @@ export const CalendarView: React.FC = () => {
               </div>
               {filteredRooms.map(room => {
                 const booking = getBookingForSlot(room, hour, date);
-                const blocked = isSlotBlocked(room, hour, date);
+                const blockedSlot = getBlockedSlotFor(room, hour, date);
+                const blocked = !!blockedSlot;
+                const maintenance = !!blockedSlot && isMaintenanceReason(blockedSlot.reason);
                 const slotTime = setDateHours(date, hour);
                 const isPast = slotTime.getTime() + 3600000 <= Date.now();
                 const slotKey = `${room.id}-${hour}-${format(date, 'yyyy-MM-dd')}`;
@@ -258,7 +264,7 @@ export const CalendarView: React.FC = () => {
                 return (
                   <div                      key={slotKey}                      className={`flex-1 min-w-[150px] border-r border-slate-100/60 last:border-r-0 relative transition-all duration-200
                       ${isPast && !booking ? 'bg-slate-50/50 cursor-default' : 'cursor-pointer'}
-                      ${blocked && !isPast ? 'bg-red-50/40 cursor-not-allowed' : ''}
+                      ${blocked && !isPast ? (maintenance ? '' : 'bg-red-50/40') + ' cursor-not-allowed' : ''}
                       ${!booking && !blocked && !isPast && isHovered ? 'bg-indigo-50/80 ring-1 ring-inset ring-indigo-200' : ''}
                       ${!booking && !blocked && !isPast && !isHovered ? 'hover:bg-indigo-50/30' : ''}
                     `}
@@ -267,8 +273,14 @@ export const CalendarView: React.FC = () => {
                     onMouseLeave={() => setHoveredSlot(null)}
                   >
                     {blocked && !booking && (
-                      <div className="absolute inset-0.5 rounded-md bg-red-100/60 border border-red-200/60 flex items-center justify-center">
-                        <span className="text-[9px] text-red-400 font-semibold">Blocked</span>
+                      <div
+                        title={blockedSlot!.reason}
+                        className={`absolute inset-0.5 rounded-md border flex items-center justify-center gap-1 ${maintenance ? '' : 'bg-red-100/60 border-red-200/60'}`}
+                        // Fixed colours (not theme classes) so the dark-theme remap can't wash out the text
+                        style={maintenance ? { backgroundColor: '#fde047', borderColor: '#eab308' } : undefined}
+                      >
+                        {maintenance && <Wrench size={11} style={{ color: '#000' }} />}
+                        <span className={`text-[10px] font-bold ${maintenance ? '' : 'text-red-600'}`} style={maintenance ? { color: '#000' } : undefined}>{maintenance ? 'Maintenance' : 'Blocked'}</span>
                       </div>
                     )}
 

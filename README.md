@@ -94,6 +94,9 @@ For production deployment see [DEPLOYMENT.md](DEPLOYMENT.md).
 - **Auto-Generated Meeting Links** — one-click Google Meet (per-company Workspace) or Webex (shared account pool) link generation from the IT Queue, with manual entry as a fallback; credentials are managed in Admin → VC Integration
 - **Recurring Bookings** — series with single-occurrence or whole-series cancellation, with an optional cancellation reason emailed to invitees
 - **Early Close / Extend** — adjust a booking's end time in place without reopening its IT task
+- **VC Only Requests** — book just a video-conference link with no room; a room can be added later by editing the booking
+- **Room Blocks & Maintenance** — admins block a room for any date/time range, or mark it under maintenance (shown in amber on the calendar)
+- **Office-Hours Warning** — the booking form warns when a meeting falls outside 10 AM – 7 PM (warning only, not enforced)
 - **Administration Services** — food/stationery/equipment request queue per booking
 - **Email + ICS Invites** — booking confirmations, IT notifications, cancellations with calendar attachments
 - **LDAP/AD Integration** — Active Directory authentication with group-based role assignment

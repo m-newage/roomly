@@ -1,6 +1,7 @@
 // Enum mapping between frontend display values and Prisma enum values
 
 import pkg from '@prisma/client';
+import { isVirtualRoomId } from './virtualRoom.js';
 const { RoomType } = pkg;
 type RoomTypeEnum = (typeof RoomType)[keyof typeof RoomType];
 
@@ -43,6 +44,7 @@ export function toFrontendRoom(dbRoom: any) {
     notifyEmail: dbRoom.notifyEmail || '',
     restricted: dbRoom.restricted ?? false,
     allowedUserIds: dbRoom.allowedUserIds ?? [],
+    isVirtual: isVirtualRoomId(dbRoom.id),
   };
 }
 

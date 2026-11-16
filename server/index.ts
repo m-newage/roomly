@@ -25,6 +25,7 @@ import { facilityRoutes } from './routes/facilities.js';
 import { serviceRequestRoutes } from './routes/serviceRequests.js';
 import { attachmentRoutes } from './routes/attachments.js';
 import { authenticate, requireRole } from './middleware/auth.js';
+import { ensureVirtualRoom } from './virtualRoom.js';
 
 const app = express();
 const PORT = process.env.API_PORT ? parseInt(process.env.API_PORT) : 3002;
@@ -191,6 +192,13 @@ app.listen(PORT, '0.0.0.0', async () => {
   const uploadsDir = path.join(process.cwd(), 'uploads', 'bookings');
   fs.mkdirSync(uploadsDir, { recursive: true });
   console.log(`[STARTUP] Uploads directory ready: ${uploadsDir}`);
+
+  // Bootstrap: reserved virtual room backing "VC Only" bookings
+  try {
+    await ensureVirtualRoom();
+  } catch (err) {
+    console.error('Virtual room bootstrap failed:', err);
+  }
 
   // Bootstrap: ensure an ADMIN user with a passwordHash always exists
   try {

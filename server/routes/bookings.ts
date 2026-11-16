@@ -9,6 +9,7 @@ import { getClientIp } from '../utils/ip.js';
 import { createBookingSchema, updateBookingSchema } from '../validators/booking.js';
 import { requireRole } from '../middleware/auth.js';
 import { createGoogleMeetLink, updateGoogleMeetEventTime, type GoogleMeetConfig } from '../services/googleMeet.js';
+import { isVirtualRoomId } from '../virtualRoom.js';
 import { createWebexMeeting, updateWebexMeetingTime, pickAvailableWebexAccount, type WebexAccount } from '../services/webex.js';
 
 function fmtDt(d: Date | string): string {
@@ -67,6 +68,11 @@ bookingRoutes.get('/conflicts/check', async (req: Request, res: Response) => {
   const { roomId, startTime, endTime, excludeBookingId } = req.query;
   if (!roomId || !startTime || !endTime) {
     res.status(400).json({ error: 'roomId, startTime, endTime are required' });
+    return;
+  }
+
+  if (isVirtualRoomId(roomId as string)) {
+    res.json({ hasConflict: false, conflicts: [] });
     return;
   }
 
@@ -194,29 +200,45 @@ bookingRoutes.post('/', async (req: Request, res: Response) => {
     }
   }
 
-  const booking = await prisma.$transaction(async (tx) => {
-    const conflicts = await tx.booking.findMany({
-      where: {
-        roomId,
-        status: { not: BookingStatus.CANCELLED },
-        startTime: { lt: new Date(endTime) },
-        endTime: { gt: new Date(startTime) },
-      },
-    });
-    if (conflicts.length > 0) {
-      throw new Error('CONFLICT:Time slot conflicts with an existing booking.');
+  // VC Only (virtual room): must actually request VC, and has no room to serve food/stationery to.
+  // It's exempt from conflict/blocked-slot checks — any number of VC-only bookings can overlap.
+  const isVcOnly = isVirtualRoomId(roomId);
+  if (isVcOnly) {
+    if (!it.vcRequired) {
+      res.status(400).json({ error: 'VC Only requests must include video conferencing.' });
+      return;
     }
+    if (Array.isArray(serviceReqData) && serviceReqData.length > 0) {
+      res.status(400).json({ error: 'Administration services need a room. Select a room to request them.' });
+      return;
+    }
+  }
 
-    // Check blocked slots
-    const blockedConflicts = await tx.blockedSlot.findMany({
-      where: {
-        roomId,
-        startTime: { lt: new Date(endTime) },
-        endTime: { gt: new Date(startTime) },
-      },
-    });
-    if (blockedConflicts.length > 0) {
-      throw new Error('CONFLICT:Time slot is blocked.');
+  const booking = await prisma.$transaction(async (tx) => {
+    if (!isVcOnly) {
+      const conflicts = await tx.booking.findMany({
+        where: {
+          roomId,
+          status: { not: BookingStatus.CANCELLED },
+          startTime: { lt: new Date(endTime) },
+          endTime: { gt: new Date(startTime) },
+        },
+      });
+      if (conflicts.length > 0) {
+        throw new Error('CONFLICT:Time slot conflicts with an existing booking.');
+      }
+
+      // Check blocked slots
+      const blockedConflicts = await tx.blockedSlot.findMany({
+        where: {
+          roomId,
+          startTime: { lt: new Date(endTime) },
+          endTime: { gt: new Date(startTime) },
+        },
+      });
+      if (blockedConflicts.length > 0) {
+        throw new Error('CONFLICT:Time slot is blocked.');
+      }
     }
 
     return tx.booking.create({
@@ -421,32 +443,54 @@ bookingRoutes.put('/:id', async (req: Request, res: Response) => {
     return;
   }
 
-  // Conflict check (excluding self)
-  const conflicts = await prisma.booking.findMany({
-    where: {
-      roomId: newRoomId,
-      id: { not: id },
-      status: { not: BookingStatus.CANCELLED },
-      startTime: { lt: newEnd },
-      endTime: { gt: newStart },
-    },
-  });
-  if (conflicts.length > 0) {
-    res.status(409).json({ error: 'Updated time conflicts with an existing booking.' });
-    return;
+  // VC Only (virtual room) — same rules as creation. Switching to a real room later is a normal
+  // room change and goes through the conflict checks below as usual.
+  const isVcOnlyEdit = isVirtualRoomId(newRoomId);
+  if (isVcOnlyEdit) {
+    const finalVcRequired = itRequirements?.vcRequired ?? existing.vcRequired;
+    if (!finalVcRequired) {
+      res.status(400).json({ error: 'VC Only requests must include video conferencing. Select a room to remove VC.' });
+      return;
+    }
+    if (!isVirtualRoomId(existing.roomId)) {
+      const activeServices = await prisma.serviceRequest.count({
+        where: { bookingId: id, status: { notIn: ['CANCELLED', 'COMPLETED'] } },
+      });
+      if (activeServices > 0) {
+        res.status(400).json({ error: 'This booking has administration services. Cancel them before switching to VC Only.' });
+        return;
+      }
+    }
   }
 
-  // Check blocked slots for edits
-  const blockedConflictsEdit = await prisma.blockedSlot.findMany({
-    where: {
-      roomId: newRoomId,
-      startTime: { lt: newEnd },
-      endTime: { gt: newStart },
-    },
-  });
-  if (blockedConflictsEdit.length > 0) {
-    res.status(409).json({ error: 'Updated time overlaps with a blocked slot.' });
-    return;
+  if (!isVcOnlyEdit) {
+    // Conflict check (excluding self)
+    const conflicts = await prisma.booking.findMany({
+      where: {
+        roomId: newRoomId,
+        id: { not: id },
+        status: { not: BookingStatus.CANCELLED },
+        startTime: { lt: newEnd },
+        endTime: { gt: newStart },
+      },
+    });
+    if (conflicts.length > 0) {
+      res.status(409).json({ error: 'Updated time conflicts with an existing booking.' });
+      return;
+    }
+
+    // Check blocked slots for edits
+    const blockedConflictsEdit = await prisma.blockedSlot.findMany({
+      where: {
+        roomId: newRoomId,
+        startTime: { lt: newEnd },
+        endTime: { gt: newStart },
+      },
+    });
+    if (blockedConflictsEdit.length > 0) {
+      res.status(409).json({ error: 'Updated time overlaps with a blocked slot.' });
+      return;
+    }
   }
 
   const it = itRequirements || {};
