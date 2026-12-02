@@ -68,7 +68,7 @@ npm run build && npm run build:server && npm start
 - **Development:** frontend on **http://localhost:3001**, API on **http://localhost:3002**.
 - **Production-style (`npm start`):** the API and the built frontend are served together on **http://localhost:3002** (or `API_PORT`).
 
-**Default admin account:** `admin` / `Admin@123` — change immediately after first login.
+**Admin account:** `admin`. Set `ADMIN_PASSWORD` before first boot; if unset, a random password is generated and printed once in the server log. Change it after first login.
 
 For production deployment see [DEPLOYMENT.md](DEPLOYMENT.md).
 

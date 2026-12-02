@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import prisma from './prisma.js';
 import { roomRoutes } from './routes/rooms.js';
 import { bookingRoutes } from './routes/bookings.js';
@@ -206,7 +207,11 @@ app.listen(PORT, '0.0.0.0', async () => {
       where: { role: 'ADMIN', passwordHash: { not: null } },
     });
     if (!adminUser) {
-      const hash = await bcrypt.hash('Admin@123', 12);
+      // Use ADMIN_PASSWORD if set; otherwise generate a random one and show it once.
+      const generated = !process.env.ADMIN_PASSWORD;
+      const adminPassword = process.env.ADMIN_PASSWORD || randomBytes(12).toString('base64url');
+      const hash = await bcrypt.hash(adminPassword, 12);
+      const shown = generated ? adminPassword : '(from ADMIN_PASSWORD)';
       // Check if an ADMIN user exists without a passwordHash (e.g., created via LDAP)
       const existingAdmin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
       if (existingAdmin) {
@@ -216,7 +221,7 @@ app.listen(PORT, '0.0.0.0', async () => {
         });
         console.log('═══════════════════════════════════════════════');
         console.log('  Admin password set for: ' + existingAdmin.domainId);
-        console.log('  Password: Admin@123');
+        console.log('  Password: ' + shown);
         console.log('  ⚠ Change this password after first login!');
         console.log('═══════════════════════════════════════════════');
       } else {
@@ -234,7 +239,7 @@ app.listen(PORT, '0.0.0.0', async () => {
         console.log('═══════════════════════════════════════════════');
         console.log('  Default admin created — first-time setup');
         console.log('  Login:    admin');
-        console.log('  Password: Admin@123');
+        console.log('  Password: ' + shown);
         console.log('  ⚠ Change this password after first login!');
         console.log('═══════════════════════════════════════════════');
       }
