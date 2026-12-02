@@ -92,7 +92,7 @@ export const LoginPage: React.FC = () => {
     }, 400);
   };
 
-  const portalName = settings.portalName || 'ConferenceHub';
+  const portalName = settings.portalName || 'Roomly';
 
   return (
     <div

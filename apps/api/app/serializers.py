@@ -1,4 +1,4 @@
-"""DB model -> JSON in the shape the existing ConferenceHub frontend expects (camelCase)."""
+"""DB model -> JSON in the shape the existing Roomly frontend expects (camelCase)."""
 from app.models import Booking, BookingAttachment, Room, ServiceRequest, User
 from app.schemas.bookings import PLATFORM_LABELS
 

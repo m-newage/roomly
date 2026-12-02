@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.services.settings import get_portal, get_setting
 
-log = logging.getLogger("conferencehub.email")
+log = logging.getLogger("roomly.email")
 MASK = "********"
 
 
@@ -75,7 +75,7 @@ async def smtp_config(session: AsyncSession) -> dict | None:
 
 
 async def send_test(cfg: dict, to: str) -> None:
-    await asyncio.to_thread(_send_sync, cfg, [to], "ConferenceHub test e-mail", "<p>SMTP is configured correctly.</p>")
+    await asyncio.to_thread(_send_sync, cfg, [to], "Roomly test e-mail", "<p>SMTP is configured correctly.</p>")
 
 
 async def deliver(cfg: dict, to: list[str], subject: str, body_html: str) -> None:
@@ -122,7 +122,7 @@ def render(kind: str, b: dict) -> tuple[str, str]:
     body = (f'<div style="font-family:Segoe UI,Arial,sans-serif;max-width:560px">'
             f'<h2 style="color:{color};margin:0 0 12px">{html.escape(title)}</h2>'
             f'<table style="font-size:14px;border-collapse:collapse">{rows}</table>'
-            f'<p style="margin-top:16px"><a href="{html.escape(settings.app_url)}">Open ConferenceHub</a></p></div>')
+            f'<p style="margin-top:16px"><a href="{html.escape(settings.app_url)}">Open Roomly</a></p></div>')
     return f'{title}: {b["title"]}', body
 
 

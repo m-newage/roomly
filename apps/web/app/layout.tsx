@@ -3,7 +3,7 @@ import './globals.css';
 import { AppShell } from '../components/layout/AppShell';
 
 export const metadata: Metadata = {
-  title: 'ConferenceHub',
+  title: 'Roomly',
   description: 'Conference room booking portal',
   icons: { icon: '/favicon.svg' },
 };

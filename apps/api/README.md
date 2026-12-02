@@ -1,4 +1,4 @@
-# ConferenceHub API (FastAPI)
+# Roomly API (FastAPI)
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'

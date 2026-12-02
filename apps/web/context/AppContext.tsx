@@ -119,7 +119,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [blockedSlots, setBlockedSlots] = useState<BlockedSlot[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [settings, setSettings] = useState<PortalSettings>({
-    portalName: 'ConferenceHub',
+    portalName: 'Roomly',
     maxBookingDuration: 2,
     maxAdvanceBookingDays: 365,
     autoApproveBookings: true,
@@ -141,7 +141,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     username: '',
     password: '',
     fromAddress: '',
-    fromName: 'ConferenceHub',
+    fromName: 'Roomly',
     replyToAddress: '',
     sendBookingConfirmation: true,
     sendCancellationNotice: true,

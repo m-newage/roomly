@@ -43,7 +43,7 @@ async def database_info(session: Session):
 SMTP_FIELDS = ("enabled", "host", "port", "useTls", "username", "fromAddress", "fromName", "replyToAddress",
                "sendBookingConfirmation", "sendCancellationNotice", "sendITTaskNotification", "sendDailyDigest", "ccReception")
 SMTP_DEFAULTS = {"enabled": False, "host": "", "port": 587, "useTls": True, "username": "", "fromAddress": "",
-                 "fromName": "ConferenceHub", "replyToAddress": "", "sendBookingConfirmation": True,
+                 "fromName": "Roomly", "replyToAddress": "", "sendBookingConfirmation": True,
                  "sendCancellationNotice": True, "sendITTaskNotification": True, "sendDailyDigest": False, "ccReception": True}
 
 

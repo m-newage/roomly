@@ -143,7 +143,7 @@ export const SmtpSettingsPage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">From Name</label>
-                <input type="text" value={draft.fromName} onChange={e => update('fromName', e.target.value)} placeholder="ConferenceHub" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+                <input type="text" value={draft.fromName} onChange={e => update('fromName', e.target.value)} placeholder="Roomly" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Reply-To Address</label>

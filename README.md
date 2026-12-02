@@ -1,4 +1,4 @@
-# ConferenceHub: conference room booking portal
+# Roomly: conference room booking portal
 
 An internal portal for booking conference rooms and virtual meetings, with approvals, IT and
 administration queues, email notifications and an audit trail.
