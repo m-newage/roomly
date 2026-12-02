@@ -19,8 +19,12 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 20 * 1024 * 1024
     max_files_per_booking: int = 10
     app_url: str = "http://localhost:3000"
+    trusted_proxy_hops: int = 1  # proxies in front of the API (compose: web = 1; k8s: Traefik + web = 2). 0 ignores X-Forwarded-For
     login_rate_limit: int = 10
     login_rate_window_seconds: int = 900
+    password_reset_minutes: int = 60  # lifetime of a "forgot password" link
+    invite_minutes: int = 4320  # lifetime of the set-your-password link sent to new users (3 days)
+    reset_rate_limit: int = 5  # forgot-password requests per IP + account per login_rate_window_seconds
 
 
 settings = Settings()  # type: ignore[call-arg]

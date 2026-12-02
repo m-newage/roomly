@@ -19,6 +19,9 @@ spec:
       containers:
         - name: db
           image: postgres:16
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile: { type: RuntimeDefault }
           ports:
             - name: db
               containerPort: 5432

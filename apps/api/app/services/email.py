@@ -141,6 +141,27 @@ async def recipients(kind: str, b: dict, blocks: dict) -> list[str]:
     return base
 
 
+async def send_password_link(session_factory, to: str, name: str, link: str, *, invite: bool, minutes: int) -> None:
+    """Background task: e-mail a set/reset-password link. Silently skipped when SMTP is not configured."""
+    async with session_factory() as s:
+        cfg = await smtp_config(s)
+    if not cfg:
+        log.warning("Password link for %s not sent: SMTP is not configured (Admin > SMTP).", to)
+        return
+    hours, rest = divmod(minutes, 60)
+    valid = f"{hours} hour{'s' if hours != 1 else ''}" if not rest and hours else f"{minutes} minutes"
+    title = "Welcome to Roomly" if invite else "Reset your Roomly password"
+    intro = ("An account has been created for you. Choose a password to get started." if invite
+             else "We received a request to reset your password. If it was not you, ignore this e-mail.")
+    body = (f'<div style="font-family:Segoe UI,Arial,sans-serif;max-width:560px">'
+            f'<h2 style="color:#4f46e5;margin:0 0 12px">{html.escape(title)}</h2>'
+            f'<p>Hi {html.escape(name)},</p><p>{html.escape(intro)}</p>'
+            f'<p><a href="{html.escape(link)}" style="display:inline-block;background:#4f46e5;color:#fff;'
+            f'padding:10px 18px;border-radius:8px;text-decoration:none">Set password</a></p>'
+            f'<p style="color:#64748b;font-size:13px">This link works once and expires in {valid}.</p></div>')
+    await deliver(cfg, [to], title, body)
+
+
 async def notify(session_factory, kind: str, info: dict) -> None:
     """Background task: loads SMTP settings itself, so it can outlive the request session."""
     from sqlalchemy import select

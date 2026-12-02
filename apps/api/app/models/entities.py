@@ -71,6 +71,16 @@ class User(IdMixin, TimestampMixin, Base):
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class PasswordResetToken(IdMixin, Base):
+    """One-time password reset / invite link. Only the SHA-256 of the token is stored."""
+    __tablename__ = "password_reset_tokens"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Room(IdMixin, TimestampMixin, Base):
     __tablename__ = "rooms"
     name: Mapped[str] = mapped_column(String(200))

@@ -25,6 +25,9 @@ spec:
           containers:
             - name: pg-backup
               image: postgres:16-alpine
+              securityContext:
+                allowPrivilegeEscalation: false
+                seccompProfile: { type: RuntimeDefault }
               command:
                 - /bin/sh
                 - -ec
