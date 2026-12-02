@@ -224,8 +224,12 @@ async def _info(session, b: Booking, room: Room | None, owner: User, tz, **kw) -
     return info
 
 
-async def _queue_creation_mail(session, bg: BackgroundTasks, b: Booking, room: Room | None, owner: User, tz) -> None:
+async def _queue_creation_mail(session, bg: BackgroundTasks, b: Booking, room: Room | None, owner: User, tz, series_count: int | None = None) -> None:
     info = await _info(session, b, room, owner, tz)
+    if series_count and series_count > 1:
+        # One mail for the whole series: the title carries the occurrence count (subject + "Meeting" row)
+        info["title"] = f'{info["title"]} (recurring series, {series_count} occurrences; first shown)'
+        info["series_count"] = series_count
     bg.add_task(mail.notify, SessionLocal, "confirmation", info)
     if b.meeting_mode is not MeetingMode.IN_PERSON or b.av_setup or b.support_standby:
         bg.add_task(mail.notify, SessionLocal, "it", info)
@@ -235,7 +239,7 @@ async def _queue_creation_mail(session, bg: BackgroundTasks, b: Booking, room: R
 
 
 @router.post("/{booking_id}/send-confirmation")
-async def send_confirmation(booking_id: str, actor: CurrentUser, session: Session, bg: BackgroundTasks):
+async def send_confirmation(booking_id: str, actor: CurrentUser, session: Session, bg: BackgroundTasks, series: bool = False):
     """Used by the client after it has uploaded attachments (create with ?deferEmail=1)."""
     b = await _load(session, booking_id)
     if b.user_id != actor.id and actor.role not in STAFF_ROLES:
@@ -243,7 +247,12 @@ async def send_confirmation(booking_id: str, actor: CurrentUser, session: Sessio
     if b.status not in (BookingStatus.PENDING, BookingStatus.CONFIRMED):
         raise rules.conflict("Confirmation emails are only sent for confirmed bookings.")
     room, owner = (await session.get(Room, b.room_id)) if b.room_id else None, await session.get(User, b.user_id)
-    await _queue_creation_mail(session, bg, b, room, owner, rules.local_tz(await get_portal(session)))
+    count = None
+    if series and b.recurrence_id:
+        count = (await session.execute(select(func.count()).select_from(Booking).where(
+            Booking.recurrence_id == b.recurrence_id, Booking.user_id == b.user_id,
+            Booking.status.in_((BookingStatus.PENDING, BookingStatus.CONFIRMED))))).scalar_one()
+    await _queue_creation_mail(session, bg, b, room, owner, rules.local_tz(await get_portal(session)), series_count=count)
     return {"success": True}
 
 
@@ -393,6 +402,9 @@ async def change_status(booking_id: str, body: StatusChange, actor: CurrentUser,
             rooms = await rules.lock_rooms(session, booking.room_id)
             if booking.room_id not in rooms:
                 raise HTTPException(404, "Room not found")
+            requester = await session.get(User, booking.user_id)
+            if not requester or not requester.active:
+                raise rules.conflict("The requester's account is deactivated. Reject the request instead.")
             # The slot may have been taken or blocked since the request was made.
             portal_now = await get_portal(session)
             if portal_now.get("maintenanceMode"):
