@@ -1,9 +1,11 @@
 'use client';
 
 import type { CSSProperties } from 'react';
-import { format, isSameDay } from 'date-fns';
+import { format } from 'date-fns';
 import type { Booking, BlockedSlot, Room } from '../../types';
 import { isMaintenanceReason } from '../../utils/blockedSlots';
+import { useApp } from '../../context/AppContext';
+import { formatTimeInZone, partsInZone, resolveTz, zonedToInstant } from '../shared/portalTime';
 import styles from './CalendarTimeline.module.css';
 
 const HOUR_HEIGHT = 64;
@@ -19,7 +21,9 @@ type Entry =
   | (TimeEntry & { kind: 'booking'; booking: Booking })
   | (TimeEntry & { kind: 'block'; block: BlockedSlot });
 
-export function atHour(date: Date, hour: number) {
+/** Instant for `hour:00` on the calendar day of `date`; in the portal zone when `tz` is given, else the browser's. */
+export function atHour(date: Date, hour: number, tz?: string) {
+  if (tz) return zonedToInstant(format(date, 'yyyy-MM-dd'), hour, 0, tz);
   const time = new Date(date);
   time.setHours(hour, 0, 0, 0);
   return time;
@@ -74,12 +78,14 @@ export function CalendarWeekGrid({
   dates, hours, rooms, bookings, blockedSlots, isClosed, canBook, canOpenBooking,
   onBook, onOpenBooking, onOpenDay, renderNow,
 }: CalendarWeekGridProps) {
+  const tz = resolveTz(useApp().settings.timezone);
   const now = new Date();
+  const todayStr = partsInZone(now, tz).dateStr;
   const firstHour = hours[0];
   const lastHour = hours[hours.length - 1] + 1;
   const roomLanes: { id: string | null; label: string; room: Room | null }[] = rooms.map(room => ({ id: room.id, label: room.name, room }));
   const virtualBookings = bookings.filter(booking => booking.roomId === null);
-  if (virtualBookings.some(booking => dates.some(date => overlaps(booking, atHour(date, firstHour), atHour(date, lastHour))))) {
+  if (virtualBookings.some(booking => dates.some(date => overlaps(booking, atHour(date, firstHour, tz), atHour(date, lastHour, tz))))) {
     roomLanes.push({ id: null, label: 'Virtual meetings', room: null });
   }
 
@@ -112,12 +118,19 @@ export function CalendarWeekGrid({
   }
 
   return (
-    <div role="region" aria-label="Weekly room schedule" tabIndex={0} className="min-w-0 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div role="region" aria-label="Weekly room schedule" tabIndex={0}
+      onWheel={event => {
+        if (event.deltaY && event.currentTarget.scrollHeight <= event.currentTarget.clientHeight + 1) {
+          const main = event.currentTarget.closest('main');
+          if (main) { main.scrollTop += event.deltaY; event.preventDefault(); }
+        }
+      }}
+      className="min-w-0 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className={styles.weekGrid} style={weekLayout}>
         <div className="sticky top-0 left-0 z-40 border-b border-r border-slate-200 bg-slate-50 px-2 py-3 text-xs font-medium text-slate-500">Time</div>
         {dates.map(date => {
           const label = format(date, 'EEEE, MMMM d');
-          const today = isSameDay(date, now);
+          const today = format(date, 'yyyy-MM-dd') === todayStr;
           return (
             <div key={label} className={`sticky top-0 z-30 flex min-w-0 flex-col border-b border-r border-slate-200 last:border-r-0 ${today ? styles.todayHeading : 'bg-slate-50'}`}>
               <h3 className="flex-1 px-2 py-2">
@@ -141,17 +154,17 @@ export function CalendarWeekGrid({
         <div aria-hidden="true" className="sticky left-0 z-20 border-r border-slate-200 bg-slate-50">
           {hours.map(hour => (
             <div className="border-b border-slate-100 px-2 pt-1 text-right text-[11px] tabular-nums text-slate-500" key={hour} style={{ height: HOUR_HEIGHT }}>
-              {format(atHour(dates[0], hour), 'h a')}
+              {formatTimeInZone(atHour(dates[0], hour, tz), tz).replace(':00', '')}
             </div>
           ))}
         </div>
         {dates.map(date => {
           const label = format(date, 'EEEE, MMMM d');
-          const start = atHour(date, firstHour);
-          const end = atHour(date, lastHour);
+          const start = atHour(date, firstHour, tz);
+          const end = atHour(date, lastHour, tz);
           const closed = isClosed(date);
           const slots = hours.flatMap(hour => [0, 30].map(minute => {
-            const from = atHour(date, hour);
+            const from = atHour(date, hour, tz);
             from.setMinutes(minute);
             return { hour, minute, from, to: new Date(from.getTime() + 30 * 60_000) };
           }));
@@ -176,8 +189,8 @@ export function CalendarWeekGrid({
                           return available ? (
                             <button key={minute} type="button" className={`${styles.slot} ${styles.halfSlot}`}
                               style={{ top: minute === 0 ? 0 : '50%', height: '50%' }}
-                              aria-label={`Book ${room.name} on ${label} at ${format(from, 'h:mm a')}`} onClick={() => onBook(room, from)}>
-                              <span aria-hidden="true">Book {format(from, 'h:mm a')} – {format(to, 'h:mm a')}</span>
+                              aria-label={`Book ${room.name} on ${label} at ${formatTimeInZone(from, tz)}`} onClick={() => onBook(room, from)}>
+                              <span aria-hidden="true">Book {formatTimeInZone(from, tz)} – {formatTimeInZone(to, tz)}</span>
                             </button>
                           ) : null;
                         })}
@@ -196,7 +209,7 @@ export function CalendarWeekGrid({
                         </div>;
                       }
                       const booking = entry.booking;
-                      const time = `${format(booking.startTime, 'h:mm a')} – ${format(booking.endTime, 'h:mm a')}`;
+                      const time = `${formatTimeInZone(booking.startTime, tz)} – ${formatTimeInZone(booking.endTime, tz)}`;
                       const tooltip = `${booking.title} · ${lane.label} · ${time}`;
                       const content = <><strong>{booking.title}</strong><span>{time}</span></>;
                       return canOpenBooking(booking)
@@ -206,7 +219,7 @@ export function CalendarWeekGrid({
                   </div>
                 );
               })}
-              {isSameDay(date, now) && renderNow(HOUR_HEIGHT)}
+              {format(date, 'yyyy-MM-dd') === todayStr && renderNow(HOUR_HEIGHT)}
             </div>
           );
         })}

@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
         - name: db
-          image: postgres:16
+          image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a   # pinned digest; refresh: docker buildx imagetools inspect postgres:16
           securityContext:
             allowPrivilegeEscalation: false
             seccompProfile: { type: RuntimeDefault }

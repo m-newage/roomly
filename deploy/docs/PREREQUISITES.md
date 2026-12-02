@@ -9,13 +9,14 @@ shared with RegClaw or any other app, and no cloud account is needed.
 - SSH access with an alias `roomly-dmz` in your `~/.ssh/config` (see `ansible/inventory.ini`),
   and passwordless-or-prompted `sudo` for that user.
 - Outbound HTTPS to get.k3s.io, apt.releases.hashicorp.com, Docker Hub / quay.io (postgres,
-  python, the Silo image) and the Alpine package mirror (the backup job runs
-  `apk add aws-cli`). If the box has no outbound internet, pre-load those images and build a
-  small backup image instead.
+  python, the Silo image). The Alpine package mirror is needed only on the workstation that
+  builds the `roomly-backup` image (`make images`); the backup job installs nothing at runtime.
+  An optional off-box backup target needs outbound HTTPS to that endpoint.
 - Set `vault_host` in `ansible/group_vars/dmz/vars.yml` to the box's LAN IP.
 
 ## 2. Your workstation
-- Docker (to build the images), `ssh` to the box, `ansible`, `kubectl`, `python3`.
+- Docker (to build the images), `ssh` to the box, `ansible`, `kubectl`, `python3`, and `age`
+  (`age-keygen` to create the backup key pair once; also needed on the box to restore).
 
 ## 3. DNS and TLS
 - `regulatory.nuvoai.io` (temporary name) must resolve to the new box, or to the edge that forwards
@@ -29,7 +30,8 @@ shared with RegClaw or any other app, and no cloud account is needed.
 
 ## 4. Secrets and Vault
 - `make gen-secrets` prints values for the DB, JWT and admin passwords; add `minio_root_password`
-  (`openssl rand -hex 24`) and encrypt `vault.yml` with `ansible-vault`.
+  and `backup_s3_secret` (`openssl rand -hex 24`), set `backup_age_recipient` (public key from
+  `age-keygen`; keep the private key offline) and encrypt `vault.yml` with `ansible-vault`.
 - Vault uses the default Shamir seal (3 shares, any 2 unseal). Decide now who holds each share;
   losing two of them means losing every secret.
 

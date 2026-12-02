@@ -8,5 +8,17 @@ vault_admin_password: "CHANGE_ME"           # initial admin login
 minio_root_user: "roomly-backup-admin"
 minio_root_password: "CHANGE_ME"            # openssl rand -hex 24
 
+# Backups. backup_s3_* is the least-privilege Silo user created by the silo-bootstrap Job
+# (key != minio_root_user). backup_age_recipient is the age PUBLIC key from `age-keygen`; the
+# private key (AGE-SECRET-KEY-...) stays OFFLINE and is NEVER put in this file.
+backup_s3_key: "roomly-backup-writer"
+backup_s3_secret: "CHANGE_ME"               # openssl rand -hex 24
+backup_age_recipient: "age1CHANGE_ME"
+# Optional off-box copy of the encrypted dump (all four, https only). Delete these lines to disable.
+# backup_offsite_endpoint: "https://s3.offsite.example"
+# backup_offsite_bucket: "roomly-backups-offsite"
+# backup_offsite_key: "CHANGE_ME"
+# backup_offsite_secret: "CHANGE_ME"
+
 # Vault auto-unseal. No AWS is used right now, so Vault is unsealed with Shamir keys
 # (see vault_init.yml and docs/PREREQUISITES.md: after a reboot, unseal manually).

@@ -18,7 +18,7 @@ configMapGenerator:
       - APP_URL=https://regulatory.nuvoai.io
 
 # Images are built by hand and imported into k3s (scripts/build-load-images.sh, which rewrites
-# the two app tags below). When ECR is introduced, set `newName` to the ECR repository and
+# the app and backup tags below). When ECR is introduced, set `newName` to the ECR repository and
 # add an image-pull secret; nothing else here changes.
 images:
   - name: roomly-api
@@ -26,6 +26,11 @@ images:
     newTag: manual
   - name: roomly-web
     newName: roomly-web
+    newTag: manual
+  # Backup image (deploy/images/backup/Dockerfile): aws-cli, age, pg_dump, mcli, non-root.
+  # Built and imported by scripts/build-load-images.sh, which rewrites this tag.
+  - name: roomly-backup
+    newName: roomly-backup
     newTag: manual
   # MinIO Inc. no longer publishes community images, so the S3 store is Silo, Pigsty's maintained
   # AGPLv3 fork of MinIO (same S3 API, same `server` command and MINIO_ROOT_* variables). Pinned

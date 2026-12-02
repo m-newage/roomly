@@ -1,5 +1,18 @@
-# Defense in depth: k3s's kube-router enforces NetworkPolicy by default, so these make the
-# data tier and the API reachable only from the pods that need them.
+# Defense in depth: k3s's kube-router enforces NetworkPolicy by default. The first policy denies
+# ALL ingress to every pod in the namespace; the ones after it add back exactly what is needed:
+#   traefik -> web:3000, web -> api:8000, api/pg-backup -> db:5432,
+#   pg-backup/silo-bootstrap -> silo:9000.
+# Silo's console (9001) is allowed from nowhere, so it is reachable only via `kubectl port-forward`
+# (which goes through the kubelet, not the pod network). Egress is deliberately NOT restricted.
+# Any NEW workload needs its own allow policy or it will be unreachable.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -44,7 +57,8 @@ spec:
       ports:
         - { protocol: TCP, port: 3000 }
 ---
-# Silo (S3 backup target) accepts traffic only from the backup job.
+# Silo (S3 backup target) accepts S3 traffic (9000 only; never the 9001 console) from the backup
+# job and the one-shot bootstrap Job.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -55,5 +69,6 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app: pg-backup } }
+        - podSelector: { matchLabels: { app: silo-bootstrap } }
       ports:
         - { protocol: TCP, port: 9000 }

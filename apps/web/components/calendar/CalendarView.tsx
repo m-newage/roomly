@@ -13,6 +13,7 @@ import { getClosedDays, isClosedDay, getOfficeMinutes } from '../shared/workingH
 import { DatePicker } from '../shared/DatePicker';
 import { CalendarMonth } from './CalendarMonth';
 import { atHour, CalendarWeekGrid } from './CalendarWeekGrid';
+import { formatTimeInZone, partsInZone, resolveTz, zonedToInstant } from '../shared/portalTime';
 import timelineStyles from './CalendarTimeline.module.css';
 
 type ViewMode = 'day' | 'week';
@@ -30,19 +31,15 @@ const SLOT_HEIGHT_DAY = 64;
  * Isolated component that manages its own 1-minute timer.
  * Only this component re-renders on each tick instead of the whole CalendarView.
  */
-const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight: number; showLabel?: boolean }> = React.memo(({ startHour, endHour, slotHeight, showLabel = true }) => {
-  const [minutes, setMinutes] = useState(() => {
-    const n = new Date();
-    return n.getHours() * 60 + n.getMinutes();
-  });
+const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight: number; showLabel?: boolean; tz?: string }> = React.memo(({ startHour, endHour, slotHeight, showLabel = true, tz }) => {
+  const [minutes, setMinutes] = useState(() => partsInZone(new Date(), tz).minutes);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      const n = new Date();
-      setMinutes(n.getHours() * 60 + n.getMinutes());
+      setMinutes(partsInZone(new Date(), tz).minutes);
     }, 60000);
     return () => clearInterval(interval);
-  }, []);
+  }, [tz]);
 
   const hourFrac = minutes / 60;
   if (hourFrac < startHour || hourFrac >= endHour) return null;
@@ -52,7 +49,7 @@ const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight
     <div data-calendar-current-time="true" className="absolute left-0 right-0 z-10 pointer-events-none" style={{ top: `${top}px` }}>
       <div className="flex items-center">
         {showLabel && <div className="w-16 flex justify-end pr-1">
-          <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-1 rounded">{format(now, 'h:mm')}</span>
+          <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-1 rounded">{formatTimeInZone(now, tz).replace(/ [AP]M$/, '')}</span>
         </div>}
         <div className="flex-1 h-[2px] bg-indigo-500 relative">
           <div className="absolute left-0 -top-[3px] w-2 h-2 bg-indigo-500 rounded-full" />
@@ -65,6 +62,7 @@ CurrentTimeLine.displayName = 'CurrentTimeLine';
 
 export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNavigator = false }) => {
   const { rooms, bookings, viewDate, setViewDate, currentUser, blockedSlots, roomBlocks, settings } = useApp();
+  const tz = resolveTz(settings.timezone);
   const [selectedBlock, setSelectedBlock] = useState<string>('ALL');
   const [selectedRoom, setSelectedRoom] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -78,9 +76,9 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
   const [showAllHours, setShowAllHours] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
   const [finderStart, setFinderStart] = useState(() => {
-    const next = new Date();
-    next.setMinutes(Math.ceil(next.getMinutes() / 30) * 30, 0, 0);
-    return format(next, "yyyy-MM-dd'T'HH:mm");
+    const p = partsInZone(new Date(), tz);
+    const next = partsInZone(zonedToInstant(p.dateStr, 0, Math.ceil(p.minutes / 30) * 30, tz), tz);
+    return `${next.dateStr}T${String(next.hour).padStart(2, '0')}:${String(next.minute).padStart(2, '0')}`;
   });
   const [finderDuration, setFinderDuration] = useState(1);
   const [finderCapacity, setFinderCapacity] = useState(2);
@@ -202,19 +200,19 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
 
   const handlePreviousDay = () => setViewDate(addDays(viewDate, viewMode === 'week' ? -7 : -1));
   const handleNextDay = () => setViewDate(addDays(viewDate, viewMode === 'week' ? 7 : 1));
-  const handleToday = () => setViewDate(new Date());
+  const portalToday = () => new Date(`${partsInZone(new Date(), tz).dateStr}T00:00:00`);
+  const handleToday = () => setViewDate(portalToday());
   const jumpToNow = () => {
-    const now = new Date();
-    setViewDate(now);
+    setViewDate(portalToday());
     setViewMode('day');
     setShowAllHours(true);
     requestAnimationFrame(() => document.querySelector('[data-calendar-current-time]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   };
 
   const findAvailableRooms = () => {
-    const start = new Date(finderStart);
+    const start = zonedToInstant(finderStart.slice(0, 10), +finderStart.slice(11, 13), +finderStart.slice(14, 16), tz);
     const end = new Date(start.getTime() + finderDuration * 60 * 60 * 1000);
-    const available = filteredRooms.filter(room => start > new Date() && !isClosedDay(start, closedDays) &&
+    const available = filteredRooms.filter(room => start > new Date() && !isClosedDay(start, closedDays, tz) &&
       (!settings.maintenanceMode || currentUser.role === UserRole.ADMIN) &&
       room.capacity >= finderCapacity &&
       ![...(roomBookings.get(room.id) ?? []), ...(blocksByRoom.get(room.id) ?? [])].some(entry =>
@@ -225,8 +223,8 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
   };
 
   const chooseFinderRoom = (room: Room) => {
-    const start = new Date(finderStart);
-    setViewDate(start);
+    const start = zonedToInstant(finderStart.slice(0, 10), +finderStart.slice(11, 13), +finderStart.slice(14, 16), tz);
+    setViewDate(new Date(`${finderStart.slice(0, 10)}T00:00:00`));
     setViewMode('day');
     setSelectedRoom(room.id);
     setShowAllHours(true);
@@ -258,10 +256,10 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
   const renderDayGrid = (date: Date) => {
     const slotHeight = SLOT_HEIGHT_DAY;
     const now = new Date();
-    const isToday = isSameDay(date, now);
+    const isToday = format(date, 'yyyy-MM-dd') === partsInZone(now, tz).dateStr;
     const dayClosed = isClosedDay(date, closedDays);
-    const gridStart = atHour(date, startHour).getTime();
-    const gridEnd = atHour(date, endHour).getTime();
+    const gridStart = atHour(date, startHour, tz).getTime();
+    const gridEnd = atHour(date, endHour, tz).getTime();
     const overlaps = (entry: { startTime: Date; endTime: Date }, from: number, to: number) =>
       entry.startTime.getTime() < to && entry.endTime.getTime() > from;
     const roomsForDay = filteredRooms.map(room => ({
@@ -290,6 +288,12 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
         role="region"
         aria-label={`Room schedule for ${format(date, 'EEEE, MMMM d')}`}
         tabIndex={0}
+        onWheel={event => {
+          if (event.deltaY && event.currentTarget.scrollHeight <= event.currentTarget.clientHeight + 1) {
+            const main = event.currentTarget.closest('main');
+            if (main) { main.scrollTop += event.deltaY; event.preventDefault(); }
+          }
+        }}
         className="min-w-0 overflow-x-auto bg-white rounded-2xl shadow-sm border border-slate-200"
       >
         <div className={timelineStyles.dayGrid} style={{ minWidth: 64 + filteredRooms.length * 150 }}>
@@ -328,17 +332,17 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
         {/* Time Slots */}
         <div className="flex-1 relative">
           {/* Current time indicator — isolated component, only it re-renders each minute */}
-          {isToday && <CurrentTimeLine startHour={startHour} endHour={endHour} slotHeight={slotHeight} />}
+          {isToday && <CurrentTimeLine startHour={startHour} endHour={endHour} slotHeight={slotHeight} tz={tz} />}
 
           {timeSlots.map(hour => {
-            const slotTime = atHour(date, hour);
-            const slotEnd = atHour(date, hour + 1);
-            const slotLabel = `${format(slotTime, 'h:mm a')} – ${format(slotEnd, 'h:mm a')}`;
+            const slotTime = atHour(date, hour, tz);
+            const slotEnd = atHour(date, hour + 1, tz);
+            const slotLabel = `${formatTimeInZone(slotTime, tz)} – ${formatTimeInZone(slotEnd, tz)}`;
             const isPast = slotTime <= now;
             return (
             <div key={hour} className={`flex ${timelineStyles.hour}`} style={{ height: slotHeight }}>
               <div className="w-16 flex-shrink-0 px-1 py-1 text-right border-r border-slate-200 bg-gradient-to-r from-slate-50/80 to-white flex items-start justify-end">
-                <span className="text-[10px] font-semibold text-slate-400 mt-1">{format(slotTime, 'h a')}</span>
+                <span className="text-[10px] font-semibold text-slate-400 mt-1">{formatTimeInZone(slotTime, tz).replace(':00', '')}</span>
               </div>
               {roomsForDay.map(({ room, bookings: scheduled, blocks }) => {
                 const booking = scheduled.some(entry => overlaps(entry, slotTime.getTime(), slotEnd.getTime()));
@@ -373,12 +377,12 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
                         !blocks.some(entry => entry.startTime < halfEnd && entry.endTime > halfStart);
                       if (!available) return null;
                       return <button key={minutes} type="button"
-                        aria-label={`Book ${room.name}, ${format(date, 'EEEE, MMMM d')} at ${format(halfStart, 'h:mm a')}`}
+                        aria-label={`Book ${room.name}, ${format(date, 'EEEE, MMMM d')} at ${formatTimeInZone(halfStart, tz)}`}
                         className="group absolute inset-x-0 z-[1] grid h-1/2 place-items-center hover:bg-indigo-50/30 focus-visible:bg-indigo-50/30"
                         style={{ top: minutes === 0 ? 0 : '50%' }}
                         onClick={() => handleSlotClick(room, halfStart)}>
                         <span aria-hidden="true" className="invisible rounded-lg bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white group-hover:visible group-focus-visible:visible">
-                          Book {format(halfStart, 'h:mm a')} – {format(halfEnd, 'h:mm a')}
+                          Book {formatTimeInZone(halfStart, tz)} – {formatTimeInZone(halfEnd, tz)}
                         </span>
                       </button>;
                     })}
@@ -423,7 +427,7 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
                             {durationMins > 45 && (
                               <p className="text-[9px] opacity-60 mt-0.5 ml-6 flex items-center gap-0.5">
                                 <Clock size={8} />
-                                {format(booking.startTime, 'h:mm a')} – {format(booking.endTime, 'h:mm a')}
+                                {formatTimeInZone(booking.startTime, tz)} – {formatTimeInZone(booking.endTime, tz)}
                               </p>
                             )}
                             {booking.meetingMode !== 'IN_PERSON' && (
@@ -475,7 +479,7 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
                 >
                   <p className="text-xs font-semibold truncate">{b.title}</p>
                   <p className="text-[10px] opacity-70 flex items-center gap-1 mt-0.5">
-                    <Clock size={9} /> {format(b.startTime, 'h:mm a')} – {format(b.endTime, 'h:mm a')}
+                    <Clock size={9} /> {formatTimeInZone(b.startTime, tz)} – {formatTimeInZone(b.endTime, tz)}
                   </p>
                   <p className="text-[10px] opacity-70 truncate mt-0.5">{b.userName}{b.itRequirements.platform ? ` · ${b.itRequirements.platform}` : ''}</p>
                 </div>
@@ -617,8 +621,8 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
       {/* Calendar Grid(s) */}
 
       {isCompact === true && displayedDays.map(day => {
-        const dayStart = atHour(day, 0);
-        const dayEnd = atHour(day, 24);
+        const dayStart = atHour(day, 0, tz);
+        const dayEnd = atHour(day, 24, tz);
         const dayBookings = visibleBookings.filter(booking => booking.startTime < dayEnd && booking.endTime > dayStart)
           .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
@@ -642,7 +646,7 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold text-slate-900">{booking.title}</span>
                         <span className="block text-xs text-slate-500">
-                          {format(booking.startTime, 'h:mm a')} – {format(booking.endTime, 'h:mm a')} · {roomLabel(room, booking.roomId)}
+                          {formatTimeInZone(booking.startTime, tz)} – {formatTimeInZone(booking.endTime, tz)} · {roomLabel(room, booking.roomId)}
                         </span>
                       </span>
                       <MeetingModeBadge mode={booking.meetingMode} />
@@ -677,7 +681,7 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
         onBook={handleSlotClick}
         onOpenBooking={setDetailBooking}
         onOpenDay={date => { setViewDate(date); setViewMode('day'); }}
-        renderNow={slotHeight => <CurrentTimeLine startHour={startHour} endHour={endHour} slotHeight={slotHeight} showLabel={false} />}
+        renderNow={slotHeight => <CurrentTimeLine startHour={startHour} endHour={endHour} slotHeight={slotHeight} showLabel={false} tz={tz} />}
       />)}
 
       {isModalOpen && selectedSlot && createPortal(

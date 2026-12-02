@@ -17,6 +17,7 @@ resources:
   - security-headers.yaml
   - network-policy.yaml
   - silo.yaml
+  - silo-bootstrap-job.yaml
   - backup-cronjob.yaml
 
 # Non-secret API config. Secrets (DATABASE_URL, JWT_SECRET, ADMIN_PASSWORD) come from the

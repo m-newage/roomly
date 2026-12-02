@@ -11,7 +11,7 @@ import { CalendarView } from '../calendar/CalendarView';
 import { DatePicker } from '../shared/DatePicker';
 import { MeetingModeBadge, roomLabel } from '../shared/MeetingModeBadge';
 import { getClosedDays, getOfficeMinutes, isClosedDay } from '../shared/workingHours';
-import { resolveTz, zonedToInstant } from '../shared/portalTime';
+import { formatTimeInZone, partsInZone, resolveTz, zonedToInstant } from '../shared/portalTime';
 
 export const Dashboard: React.FC = () => {
   const { currentUser, bookings, rooms, settings, blockedSlots } = useApp();
@@ -22,25 +22,29 @@ export const Dashboard: React.FC = () => {
 
   // Quick Book state
   const [suggestedStart] = useState(() => {
-    const date = new Date();
+    const tz = resolveTz(settings.timezone);
     const { start, end } = getOfficeMinutes(settings);
-    let minutes = Math.max((date.getHours() + 1) * 60, start);
+    const now = new Date();
+    const p = partsInZone(now, tz);
+    let minutes = Math.max((p.hour + 1) * 60, start);
+    let dayMs = Date.UTC(p.year, p.month - 1, p.day);
+    const dayStr = () => new Date(dayMs).toISOString().slice(0, 10);
+    const instant = () => zonedToInstant(dayStr(), Math.floor(minutes / 60), minutes % 60, tz);
     if (minutes >= end) {
-      date.setDate(date.getDate() + 1);
+      dayMs += 86_400_000;
       minutes = start;
     }
-    for (let days = 0; days < 7 && isClosedDay(date, closedDays); days++) {
-      date.setDate(date.getDate() + 1);
+    for (let days = 0; days < 7 && isClosedDay(instant(), closedDays, tz); days++) {
+      dayMs += 86_400_000;
       minutes = start;
     }
-    date.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
-    return date;
+    return instant();
   });
   const [selectedRoomId, setSelectedRoomId] = useState('');
-  const [selectedDate, setSelectedDate] = useState(() => format(suggestedStart, 'yyyy-MM-dd'));
-  const [qbHourInput, setQbHourInput] = useState(() => format(suggestedStart, 'h'));
-  const [qbMinute, setQbMinute] = useState(() => format(suggestedStart, 'mm'));
-  const [qbAmPm, setQbAmPm] = useState<'AM' | 'PM'>(() => suggestedStart.getHours() >= 12 ? 'PM' : 'AM');
+  const [selectedDate, setSelectedDate] = useState(() => partsInZone(suggestedStart, resolveTz(settings.timezone)).dateStr);
+  const [qbHourInput, setQbHourInput] = useState(() => formatTimeInZone(suggestedStart, resolveTz(settings.timezone)).split(':')[0]);
+  const [qbMinute, setQbMinute] = useState(() => String(partsInZone(suggestedStart, resolveTz(settings.timezone)).minute).padStart(2, '0'));
+  const [qbAmPm, setQbAmPm] = useState<'AM' | 'PM'>(() => partsInZone(suggestedStart, resolveTz(settings.timezone)).hour >= 12 ? 'PM' : 'AM');
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [quickBookError, setQuickBookError] = useState('');
   const [qbRoomDropdownOpen, setQbRoomDropdownOpen] = useState(false);

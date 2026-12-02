@@ -30,7 +30,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: /Test Administrator/ }).click();
     const menu = page.getByRole('menu', { name: 'Account' });
     await expect(menu.getByText('test@example.com')).toBeVisible();
-    await expect(menu.getByText('admin', { exact: true })).toBeVisible();
+    await expect(menu.getByText('Administrator', { exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await page.getByRole('button', { name: 'Expand sidebar' }).click();
