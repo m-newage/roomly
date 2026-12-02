@@ -1,0 +1,10 @@
+# Git-declared so Argo CD creates it, not Helm's own --create-namespace — same
+# reasoning as ../observability/namespace.yaml: it needs to exist before the
+# HelmChart CR below (which targets it via `targetNamespace`), hence the low
+# sync wave. `createNamespace: true` on that CR stays only as a fallback.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vault-secrets-operator-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"

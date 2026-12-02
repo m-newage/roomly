@@ -1,0 +1,10 @@
+# VSO controller install for the DMZ box. Standalone Application (like
+# ../observability) — different namespace, different release cadence than
+# roomly-staging, and VSO is infra the other two apps depend on rather than part of
+# either app's own release, so a sync failure here should surface on its own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - vault-secrets-operator.yaml

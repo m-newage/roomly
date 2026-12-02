@@ -1,0 +1,28 @@
+# Traefik routes the whole host to web (which proxies /api to the api Service), so the
+# browser sees one origin. TLS: bring-your-own wildcard cert, loaded as the `roomly-tls`
+# Secret by ansible's `tls` tag. No ACME on the DMZ.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: roomly
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: roomly-security-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - regulatory.nuvoai.io
+      secretName: roomly-tls
+  rules:
+    - host: regulatory.nuvoai.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 3000

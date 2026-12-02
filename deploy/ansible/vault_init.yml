@@ -1,0 +1,81 @@
+# ONE-TIME, MANUAL step. Run it deliberately, the first time Vault is installed on a fresh box
+# (`make dmz-vault-init`) — NOT as part of every site.yml run. `vault operator init` succeeds
+# once per Vault instance, and its output (3 unseal key shares + a root token) is the ONLY way
+# to unseal and recover this Vault. Losing it means losing every secret on the box.
+#
+# No cloud KMS is used, so Vault uses the default Shamir seal: 3 shares, any 2 unseal it.
+# After this play unseals it once, it stays unsealed until the box or the vault service
+# restarts; then run `make dmz-unseal`.
+#
+# The shares and root token are NOT printed to Ansible's console. They go to a root-only file
+# on the box. Immediately after this play finishes:
+#
+#   ssh roomly-dmz
+#   sudo cat /root/vault-init-SAVE-THEN-DELETE.json
+#   # store each unseal share in a DIFFERENT place (e.g. 3 people / 3 password-manager entries)
+#   sudo shred -u /root/vault-init-SAVE-THEN-DELETE.json
+#
+# /root/.vault-token stays (root-only, 0600) so site.yml's vault-auth/vault-secrets/vso tags can
+# run without re-typing the root token.
+- name: One-time Vault operator init + first unseal (Shamir 3/2)
+  hosts: dmz
+  become: true
+  vars:
+    vault_addr: "https://{{ vault_host }}:8200"
+
+  tasks:
+    - name: Ensure jq is installed
+      ansible.builtin.apt:
+        name: jq
+        state: present
+        update_cache: true
+
+    - name: Check whether Vault is already initialized
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/sys/health"
+        validate_certs: false
+        status_code: [200, 429, 472, 473, 501, 503]
+      register: health
+
+    - name: Stop here if Vault is already initialized — this is a one-time step
+      ansible.builtin.fail:
+        msg: "Vault is already initialized. To unseal after a restart use `make dmz-unseal`."
+      when: health.json.initialized | default(false)
+
+    - name: Run vault operator init, writing raw JSON straight to a root-only file
+      ansible.builtin.shell: >
+        umask 077 &&
+        VAULT_ADDR={{ vault_addr }} VAULT_CACERT=/opt/vault/tls/vault.crt
+        vault operator init -key-shares=3 -key-threshold=2 -format=json
+        > /root/vault-init-SAVE-THEN-DELETE.json
+      args:
+        creates: /root/vault-init-SAVE-THEN-DELETE.json
+      no_log: true
+
+    - name: Extract the root token into /root/.vault-token for site.yml to reuse
+      ansible.builtin.shell: >
+        umask 077 && jq -r '.root_token' /root/vault-init-SAVE-THEN-DELETE.json > /root/.vault-token
+      args:
+        creates: /root/.vault-token
+      no_log: true
+
+    - name: Unseal Vault once with two of the shares
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export VAULT_ADDR={{ vault_addr }} VAULT_CACERT=/opt/vault/tls/vault.crt
+        for i in 0 1; do
+          vault operator unseal "$(jq -r ".unseal_keys_b64[$i]" /root/vault-init-SAVE-THEN-DELETE.json)" >/dev/null
+        done
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+
+    - name: DONE — copy the unseal shares + root token off this box now
+      ansible.builtin.debug:
+        msg: >-
+          Vault initialised and unsealed. On the box, right now:
+          `sudo cat /root/vault-init-SAVE-THEN-DELETE.json`, store each of the 3 unseal shares
+          in a different place plus the root token, then
+          `sudo shred -u /root/vault-init-SAVE-THEN-DELETE.json`. Then continue with
+          `make dmz-secrets`.

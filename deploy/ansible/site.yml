@@ -1,0 +1,383 @@
+# One-time DMZ bring-up for Roomly staging: k3s, Vault (Shamir seal), Vault k8s auth + app
+# secrets, Vault Secrets Operator, wildcard TLS, and the app + MinIO. No cloud service is used.
+# Deploys are manual for now: build images with scripts/build-load-images.sh, then
+# `make dmz-app` applies the staging overlay. (Argo CD / ECR can be added later.)
+#
+# First time only: copy group_vars/dmz/vault.yml.example to vault.yml, fill it in, then
+#   ansible-vault encrypt group_vars/dmz/vault.yml
+#
+# Then, in order (the Makefile has the same steps as targets):
+#   1. ansible-playbook site.yml --ask-vault-pass --ask-become-pass --tags k3s,vault
+#   2. ansible-playbook vault_init.yml --ask-vault-pass --ask-become-pass   (ONE-TIME, manual)
+#   3. ansible-playbook site.yml --ask-vault-pass --ask-become-pass --tags vault-auth,vault-secrets,vso,tls
+#   4. scripts/build-load-images.sh, then ansible-playbook site.yml ... --tags app
+#
+# Don't omit --tags on a fresh box. `never`-tagged steps (app, restart-app) only run when named.
+# Re-running any tag is safe — every step is idempotent.
+- name: Provision Roomly staging DMZ
+  hosts: dmz
+  become: true
+  vars:
+    kubeconfig: /etc/rancher/k3s/k3s.yaml
+    setup_dir: /opt/roomly-dmz-setup
+    # k3s version for a FRESH install only (`creates:` below makes it a no-op on an existing node).
+    k3s_version: v1.36.3+k3s1
+
+  tasks:
+    # ── Phase 1: k3s ──────────────────────────────────────────────────────────
+    - name: Download the k3s installer
+      tags: [k3s]
+      ansible.builtin.get_url:
+        url: https://get.k3s.io
+        dest: /tmp/k3s-install.sh
+        mode: '0755'
+
+    - name: Execute the k3s installer
+      tags: [k3s]
+      ansible.builtin.command: /tmp/k3s-install.sh
+      args:
+        creates: /usr/local/bin/k3s
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+
+    - name: Wait for the node to be Ready
+      tags: [k3s]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} get nodes
+        -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}'
+      register: node_ready
+      changed_when: false
+      retries: 30
+      delay: 5
+      until: node_ready.stdout == "True"
+
+    # ── Phase 2: Vault (Shamir seal; see vault_init.yml) ──────────────
+    - name: Ensure the Vault setup dir exists
+      tags: [vault, vault-secrets]
+      ansible.builtin.file:
+        path: "{{ setup_dir }}/vault"
+        state: directory
+        mode: "0755"
+
+    - name: Copy Vault setup scripts + config
+      tags: [vault, vault-secrets]
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/vault/{{ item }}"
+        dest: "{{ setup_dir }}/vault/{{ item }}"
+        mode: "0755"
+      loop:
+        - install-vault.sh
+        - vault-config.hcl
+        - setup-k8s-auth.sh
+        - bootstrap-secrets.sh
+
+    - name: Copy Vault policies
+      tags: [vault]
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/vault/policies/"
+        dest: "{{ setup_dir }}/vault/policies/"
+        mode: "0644"
+
+    - name: Run install-vault.sh (no-op if Vault is already installed)
+      tags: [vault]
+      ansible.builtin.shell: ./install-vault.sh
+      args:
+        chdir: "{{ setup_dir }}/vault"
+        creates: /opt/vault/tls/vault.crt
+        executable: /bin/bash
+      environment:
+        VAULT_HOST: "{{ vault_host }}"
+
+    - name: Wait for the Vault API to answer
+      tags: [vault]
+      ansible.builtin.uri:
+        url: "https://{{ vault_host }}:8200/v1/sys/health"
+        validate_certs: false
+        status_code: [200, 429, 472, 473, 501, 503]
+      register: vault_health
+      retries: 12
+      delay: 5
+      until: vault_health.status is defined
+
+    # ── Gate: everything below needs Vault initialised + unsealed + a token ──
+    - name: Check Vault is initialised and unsealed
+      tags: [vault-auth, vault-secrets, vso]
+      ansible.builtin.uri:
+        url: "https://{{ vault_host }}:8200/v1/sys/health"
+        validate_certs: false
+        status_code: [200, 429, 472, 473, 501, 503]
+      register: vault_status
+
+    - name: Stop if Vault isn't initialised/unsealed yet
+      tags: [vault-auth, vault-secrets, vso]
+      ansible.builtin.fail:
+        msg: >
+          Vault isn't ready (initialized={{ vault_status.json.initialized | default(false) }},
+          sealed={{ vault_status.json.sealed | default(true) }}). Run vault_init.yml once first.
+      when: >
+        not (vault_status.json.initialized | default(false)) or
+        (vault_status.json.sealed | default(true))
+
+    - name: Confirm the root-only Vault token from vault_init.yml exists
+      tags: [vault-auth, vault-secrets]
+      ansible.builtin.stat:
+        path: /root/.vault-token
+      register: vault_token_file
+
+    - name: Stop if the Vault token from vault_init.yml is missing
+      tags: [vault-auth, vault-secrets]
+      ansible.builtin.fail:
+        msg: "/root/.vault-token not found — run vault_init.yml first."
+      when: not vault_token_file.stat.exists
+
+    # ── Phase 3: Kubernetes auth + app secrets ───────────────────────────────
+    - name: Run setup-k8s-auth.sh
+      tags: [vault-auth]
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export VAULT_ADDR=https://{{ vault_host }}:8200
+        export VAULT_CACERT=/opt/vault/tls/vault.crt
+        export VAULT_TOKEN="$(cat /root/.vault-token)"
+        export KUBECONFIG={{ kubeconfig }}
+        ./setup-k8s-auth.sh
+      args:
+        chdir: "{{ setup_dir }}/vault"
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Run bootstrap-secrets.sh
+      tags: [vault-secrets]
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export VAULT_ADDR=https://{{ vault_host }}:8200
+        export VAULT_CACERT=/opt/vault/tls/vault.crt
+        export VAULT_TOKEN="$(cat /root/.vault-token)"
+        ./bootstrap-secrets.sh
+      args:
+        chdir: "{{ setup_dir }}/vault"
+        executable: /bin/bash
+      environment:
+        DB_PASSWORD: "{{ vault_db_password }}"
+        JWT_SECRET: "{{ vault_jwt_secret }}"
+        ADMIN_PASSWORD: "{{ vault_admin_password }}"
+        MINIO_ROOT_USER: "{{ minio_root_user }}"
+        MINIO_ROOT_PASSWORD: "{{ minio_root_password }}"
+      no_log: true
+      changed_when: true
+
+    # ── Phase 4: Vault Secrets Operator ──────────────────────────────────────
+    # The controller install is git-managed (Argo CD adopts it later), but applied here
+    # first because the app needs the roomly-app Secret just to boot.
+    - name: Copy the VSO controller manifests
+      tags: [vso]
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/k8s/vault-secrets-operator/"
+        dest: "{{ setup_dir }}/k8s/vault-secrets-operator/"
+        mode: preserve
+
+    - name: Kubectl apply -k the VSO controller install
+      tags: [vso]
+      ansible.builtin.command: kubectl --kubeconfig={{ kubeconfig }} apply -k {{ setup_dir }}/k8s/vault-secrets-operator
+      register: vso_controller_apply
+      changed_when: "'created' in vso_controller_apply.stdout or 'configured' in vso_controller_apply.stdout"
+
+    # The HelmChart CR only queues the install for k3s's helm-controller; `kubectl wait`
+    # exits NotFound immediately for a CRD that doesn't exist yet, so retry.
+    - name: Wait for the VSO CRDs to be established
+      tags: [vso]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} wait --for=condition=Established
+        crd/vaultauths.secrets.hashicorp.com --timeout=180s
+      register: vso_crd_wait
+      changed_when: false
+      retries: 20
+      delay: 15
+      until: vso_crd_wait.rc == 0
+
+    - name: Copy VSO CRs
+      tags: [vso]
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/vso/"
+        dest: "{{ setup_dir }}/vso/"
+        mode: preserve
+
+    - name: Ensure the app namespace exists
+      tags: [vso]
+      ansible.builtin.shell: >
+        set -o pipefail &&
+        kubectl --kubeconfig={{ kubeconfig }} create namespace {{ k8s_namespace }}
+        --dry-run=client -o yaml | kubectl --kubeconfig={{ kubeconfig }} apply -f -
+      args:
+        executable: /bin/bash
+      register: namespace_apply
+      changed_when: "'unchanged' not in namespace_apply.stdout"
+
+    - name: Create/refresh the vault-ca secret from Vault's self-signed cert
+      tags: [vso]
+      ansible.builtin.shell: >
+        set -o pipefail &&
+        kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }}
+        create secret generic vault-ca --from-file=ca.crt=/opt/vault/tls/vault.crt
+        --dry-run=client -o yaml | kubectl --kubeconfig={{ kubeconfig }} apply -f -
+      args:
+        executable: /bin/bash
+      register: vault_ca_apply
+      changed_when: "'unchanged' not in vault_ca_apply.stdout"
+
+    - name: Point vaultconnection.yaml at this box
+      tags: [vso]
+      ansible.builtin.replace:
+        path: "{{ setup_dir }}/vso/vaultconnection.yaml"
+        regexp: 'DMZ_HOST'
+        replace: "{{ vault_host }}"
+
+    - name: Apply the VSO custom resources
+      tags: [vso]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} apply
+        -f {{ setup_dir }}/vso/vaultconnection.yaml
+        -f {{ setup_dir }}/vso/vaultauth.yaml
+        -f {{ setup_dir }}/vso/vaultstaticsecret.yaml
+      register: vso_crs_apply
+      changed_when: "'created' in vso_crs_apply.stdout or 'configured' in vso_crs_apply.stdout"
+
+    - name: Wait for VSO to sync the roomly-app Secret
+      tags: [vso]
+      ansible.builtin.command: kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} get secret {{ item }}
+      loop: [roomly-app]
+      register: synced_secret
+      changed_when: false
+      retries: 24
+      delay: 5
+      until: synced_secret.rc == 0
+
+    # ── Phase 5: wildcard TLS ────────────────────────────────────────────────
+    - name: Ensure the TLS setup dir exists
+      tags: [tls]
+      ansible.builtin.file:
+        path: "{{ setup_dir }}/tls"
+        state: directory
+        mode: "0700"
+
+    # Fail before anything reaches the cluster if the cert is missing, mismatched, expired,
+    # untrusted, or doesn't cover a hostname we serve.
+    - name: Check the wildcard certificate, key and chain on the box
+      tags: [tls]
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cert="{{ wildcard_cert_path }}"; chain="{{ wildcard_chain_path }}"; key="{{ wildcard_key_path }}"
+        for f in "$cert" "$chain" "$key"; do
+          [ -s "$f" ] || { echo "missing or empty: $f" >&2; exit 1; }
+        done
+        [ "$(openssl x509 -in "$cert" -noout -pubkey | sha256sum)" = "$(openssl pkey -in "$key" -pubout | sha256sum)" ] \
+          || { echo "$key is not the private key for $cert" >&2; exit 1; }
+        openssl verify -untrusted "$chain" "$cert" >&2
+        openssl x509 -in "$cert" -noout -checkend 0 >/dev/null || { echo "$cert has expired" >&2; exit 1; }
+        for h in {{ edge_hostnames | join(' ') }}; do
+          openssl x509 -in "$cert" -noout -checkhost "$h" | grep -q 'does match' \
+            || { echo "$cert does not cover $h" >&2; exit 1; }
+        done
+        openssl x509 -in "$cert" -noout -enddate
+        openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null || echo "WARNING: expires within 30 days"
+      args:
+        executable: /bin/bash
+      register: cert_check
+      changed_when: false
+
+    - name: Wildcard certificate — expiry
+      tags: [tls]
+      ansible.builtin.debug:
+        msg: "{{ cert_check.stdout_lines }}"
+
+    # Keep the leaf once, then every chain cert that isn't the leaf (some CA bundles start
+    # with the leaf itself, which a plain `cat` would serve twice).
+    - name: Build the full certificate chain (leaf + intermediates) on the box
+      tags: [tls]
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tmpdir=$(mktemp -d)
+        trap 'rm -rf "$tmpdir"' EXIT
+        leaf_fp=$(openssl x509 -in "{{ wildcard_cert_path }}" -noout -fingerprint -sha256)
+        awk -v d="$tmpdir" '/-----BEGIN CERTIFICATE-----/ { f = sprintf("%s/%03d.pem", d, ++n) } f { print > f }' \
+          "{{ wildcard_chain_path }}"
+        {
+          openssl x509 -in "{{ wildcard_cert_path }}"
+          for c in "$tmpdir"/*.pem; do
+            [ "$(openssl x509 -in "$c" -noout -fingerprint -sha256)" = "$leaf_fp" ] && continue
+            openssl x509 -in "$c"
+          done
+        } > "$tmpdir/fullchain.crt"
+        if [ -f "{{ setup_dir }}/tls/fullchain.crt" ] && cmp -s "$tmpdir/fullchain.crt" "{{ setup_dir }}/tls/fullchain.crt"; then
+          echo unchanged
+        else
+          install -m 0600 "$tmpdir/fullchain.crt" "{{ setup_dir }}/tls/fullchain.crt"
+          echo updated
+        fi
+      args:
+        executable: /bin/bash
+      register: fullchain_build
+      changed_when: fullchain_build.stdout | trim == 'updated'
+
+    - name: Copy the wildcard private key into the setup dir
+      tags: [tls]
+      ansible.builtin.copy:
+        src: "{{ wildcard_key_path }}"
+        dest: "{{ setup_dir }}/tls/cert.key"
+        mode: "0600"
+        remote_src: true
+
+    - name: Create/refresh the roomly-tls Secret
+      tags: [tls]
+      ansible.builtin.shell: |
+        set -o pipefail
+        tmp=$(mktemp)
+        kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} create secret tls roomly-tls \
+          --cert={{ setup_dir }}/tls/fullchain.crt \
+          --key={{ setup_dir }}/tls/cert.key \
+          --dry-run=client -o yaml > "$tmp"
+        if kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} diff -f "$tmp" >/dev/null 2>&1; then
+          rm -f "$tmp"; echo unchanged
+        else
+          kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} apply -f "$tmp"
+          rm -f "$tmp"; echo updated
+        fi
+      args:
+        executable: /bin/bash
+      register: tls_secret_apply
+      changed_when: tls_secret_apply.stdout | trim == 'updated'
+
+    # ── Phase 6: app deploy (manual) ─────────────────────────────────────────
+    # Images must already be in k3s: run scripts/build-load-images.sh from your workstation first.
+    - name: Copy the k8s manifests
+      tags: [never, app]
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/k8s/"
+        dest: "{{ setup_dir }}/k8s/"
+        mode: preserve
+
+    - name: Kubectl apply -k the staging overlay
+      tags: [never, app]
+      ansible.builtin.command: kubectl --kubeconfig={{ kubeconfig }} apply -k {{ setup_dir }}/k8s/overlays/staging
+      register: overlay_apply
+      changed_when: "'created' in overlay_apply.stdout or 'configured' in overlay_apply.stdout"
+
+    - name: Wait for the api and web rollouts
+      tags: [never, app]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} rollout status deploy/{{ item }} --timeout=300s
+      loop: [api, web]
+      changed_when: false
+
+    - name: Wait for MinIO and the Postgres StatefulSet
+      tags: [never, app]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} rollout status statefulset/{{ item }} --timeout=300s
+      loop: [db, minio]
+      changed_when: false
+
+    # ── Ad-hoc: restart after a Vault secret rotation ────────────────────────
+    - name: Restart the app deployments
+      tags: [never, restart-app]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} rollout restart deploy/api deploy/web
+      changed_when: true

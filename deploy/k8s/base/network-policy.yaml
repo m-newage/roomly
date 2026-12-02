@@ -1,0 +1,60 @@
+# Defense in depth: k3s's kube-router enforces NetworkPolicy by default, so these make the
+# data tier and the API reachable only from the pods that need them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-allow-app
+spec:
+  podSelector: { matchLabels: { app: db } }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: api } }
+        - podSelector: { matchLabels: { app: pg-backup } }
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-allow-web
+spec:
+  podSelector: { matchLabels: { app: api } }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: web } }
+      ports:
+        - { protocol: TCP, port: 8000 }
+---
+# web is reached by Traefik only (kube-system); the label differs across k3s/chart versions.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-allow-traefik
+spec:
+  podSelector: { matchLabels: { app: web } }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { app: traefik } }
+      ports:
+        - { protocol: TCP, port: 3000 }
+---
+# MinIO (backup target) accepts S3 traffic only from the backup job and the bucket-init job.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: minio-allow-backup
+spec:
+  podSelector: { matchLabels: { app: minio } }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: pg-backup } }
+        - podSelector: { matchLabels: { app: minio-init } }
+      ports:
+        - { protocol: TCP, port: 9000 }

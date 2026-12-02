@@ -1,0 +1,85 @@
+# FastAPI. Migrations run in an initContainer instead of the image's CMD (which does
+# `alembic upgrade head && uvicorn`), so a crash-looping app never re-runs them and the
+# rollout waits for them. replicas: 1 + maxSurge keeps two migrators from ever racing and
+# the uploads volume (ReadWriteOnce) single-writer; the old pod serves until the new is Ready.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    app: api
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        # The image's non-root `app` user can't write to a fresh root-owned PVC directory.
+        - name: fix-uploads-perms
+          image: roomly-api
+          command: ["sh", "-c", "mkdir -p /data/uploads && chown -R app /data/uploads"]
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"], add: ["CHOWN", "DAC_OVERRIDE", "FOWNER"] }
+          volumeMounts:
+            - { name: uploads, mountPath: /data/uploads }
+        - name: migrate
+          image: roomly-api
+          command: ["sh", "-c", "alembic upgrade head"]
+          envFrom:
+            - configMapRef: { name: roomly-api-env }
+            - secretRef: { name: roomly-app }
+      containers:
+        - name: api
+          image: roomly-api
+          command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+          ports:
+            - { name: http, containerPort: 8000 }
+          envFrom:
+            - configMapRef: { name: roomly-api-env }
+            - secretRef: { name: roomly-app }
+          volumeMounts:
+            - { name: uploads, mountPath: /data/uploads }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: { path: /api/health, port: 8000 }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 768Mi }
+      volumes:
+        - name: uploads
+          persistentVolumeClaim: { claimName: roomly-uploads }
+---
+# Named `api` on :8000 because the web image bakes API_URL=http://api:8000 into its
+# Next.js rewrites at build time (infra/Dockerfile.web). Rename it and the web image must
+# be rebuilt with a matching API_URL.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  selector:
+    app: api
+  ports:
+    - { name: http, port: 8000, targetPort: 8000 }

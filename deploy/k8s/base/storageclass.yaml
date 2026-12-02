@@ -1,0 +1,11 @@
+# local-path with reclaimPolicy=Retain so the Postgres data dir and uploads survive PVC
+# deletion / pod churn. k3s ships the rancher.io/local-path provisioner; its default class
+# reclaims as Delete, which we don't want for data.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: roomly-local-retain
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true

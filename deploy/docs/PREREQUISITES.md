@@ -1,0 +1,39 @@
+# Prerequisites (do these before `make dmz-base`)
+
+Roomly runs on its **own** DMZ box with its own k3s, Vault, Postgres and MinIO. Nothing is
+shared with RegClaw or any other app, and no cloud account is needed.
+
+## 1. The box
+- Ubuntu 22.04/24.04, 2 vCPU / 4 GB RAM / 60 GB disk is enough for staging (Postgres, uploads and
+  backups all live on its disk).
+- SSH access with an alias `roomly-dmz` in your `~/.ssh/config` (see `ansible/inventory.ini`),
+  and passwordless-or-prompted `sudo` for that user.
+- Outbound HTTPS to get.k3s.io, apt.releases.hashicorp.com, Docker Hub / quay.io (postgres,
+  python, the MinIO image) and the Alpine package mirror (the backup and bucket-init jobs run
+  `apk add aws-cli`). If the box has no outbound internet, pre-load those images and build a
+  small backup image instead.
+- Set `vault_host` in `ansible/group_vars/dmz/vars.yml` to the box's LAN IP.
+
+## 2. Your workstation
+- Docker (to build the images), `ssh` to the box, `ansible`, `kubectl`, `python3`.
+
+## 3. DNS and TLS
+- `regulatory.nuvoai.io` (temporary name) must resolve to the new box, or to the edge that forwards
+  to it. The name was RegClaw's original hostname and its DNS record may still exist: **repoint it
+  at the new box and confirm nothing else depends on the old target.**
+- The `*.nuvoai.io` wildcard cert, chain and key must be on the box at the paths in `vars.yml`
+  (the `tls` tag verifies key match, chain, expiry and hostname coverage before applying).
+- Changing the hostname later: edit `public_host`/`edge_hostnames` in vars.yml,
+  `k8s/overlays/staging/ingress.yaml`, and the `CORS_ORIGINS`/`APP_URL` literals in
+  `k8s/overlays/staging/kustomization.yaml`, then `make check-host`.
+
+## 4. Secrets and Vault
+- `make gen-secrets` prints values for the DB, JWT and admin passwords; add `minio_root_password`
+  (`openssl rand -hex 24`) and encrypt `vault.yml` with `ansible-vault`.
+- Vault uses the default Shamir seal (3 shares, any 2 unseal). Decide now who holds each share;
+  losing two of them means losing every secret.
+
+## 5. MinIO image
+MinIO Inc. no longer publishes community images. Choose one before `make dmz-app`: a community
+fork (the overlay defaults to `pgsty/minio`), your own build from source, or an image mirrored
+into a registry you control. Pin a tag in `k8s/overlays/staging/kustomization.yaml`.

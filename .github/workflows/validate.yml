@@ -1,0 +1,45 @@
+# Validate the deployment code on every PR/push. Nothing here touches a cluster or builds images;
+# deploys are manual (`make dmz-app`). Make it a required check on main.
+name: validate-deploy
+on:
+  pull_request:
+    paths: ["deploy/**", ".github/workflows/validate.yml"]
+  push:
+    branches: [main]
+    paths: ["deploy/**", ".github/workflows/validate.yml"]
+permissions:
+  contents: read
+jobs:
+  kustomize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render the staging overlay and VSO install
+        run: |
+          kubectl kustomize deploy/k8s/overlays/staging > /dev/null
+          kubectl kustomize deploy/k8s/vault-secrets-operator > /dev/null
+      - name: Hostname is consistent everywhere
+        run: bash deploy/scripts/check-host.sh
+  ansible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install ansible-core
+      - run: |
+          cd deploy/ansible
+          ansible-playbook --syntax-check -i inventory.ini site.yml
+          ansible-playbook --syntax-check -i inventory.ini vault_init.yml
+          ansible-playbook --syntax-check -i inventory.ini unseal.yml
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck deploy/vault/*.sh deploy/scripts/*.sh 
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

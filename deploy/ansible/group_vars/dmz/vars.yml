@@ -1,0 +1,24 @@
+# Non-secret config for the Roomly staging DMZ bring-up. Secrets live in vault.yml
+# (ansible-vault encrypted) in this same directory.
+
+# The box's address as seen from the k3s pod network (Vault's api_addr and the
+# VaultConnection address) — NOT the public app hostname.
+vault_host: 10.0.0.10          # TODO: the new DMZ box's LAN IP
+
+k8s_namespace: roomly
+
+# Temporary public hostname. It lives in two overlay files — k8s/overlays/staging/ingress.yaml
+# and the CORS_ORIGINS/APP_URL literals in k8s/overlays/staging/kustomization.yaml — plus `edge_hostnames` here. `make check-host`
+# fails if they disagree.
+public_host: regulatory.nuvoai.io
+edge_hostnames:
+  - regulatory.nuvoai.io
+
+# BYO wildcard certificate, already on the box (paths ON THE BOX). cert = leaf only,
+# chain = intermediates bundle; site.yml joins them into one fullchain.
+wildcard_cert_path: /etc/nginx/ssl/nuvoai_io_2026/cert.crt
+wildcard_chain_path: /etc/nginx/ssl/nuvoai_io_2026/ca-cert.crt
+wildcard_key_path: /etc/nginx/ssl/nuvoai_io_2026/cert.key
+
+# environments layout: ansible/ -> repo root
+repo_root: "{{ playbook_dir }}/.."

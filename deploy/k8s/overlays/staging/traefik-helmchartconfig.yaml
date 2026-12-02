@@ -1,0 +1,30 @@
+# Configures k3s's bundled Traefik: http -> https redirect, long timeouts for uploads.
+# NOTE: on this box Traefik's Service stays LoadBalancer (Klipper), which masks every
+# client's source IP as the flannel gateway. Fine for a public app; if you ever need an
+# IP allowlist, see RegClaw's nginx SNI proxy approach before relying on Traefik alone.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    ports:
+      web:
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+              priority: 10
+      websecure:
+        transport:
+          respondingTimeouts:
+            readTimeout: 300s
+            writeTimeout: 300s
+            idleTimeout: 300s
+    logs:
+      access:
+        enabled: true
+        format: json
