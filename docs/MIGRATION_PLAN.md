@@ -1,4 +1,4 @@
-# Migration Plan: ConferenceHub → Next.js + FastAPI
+# Migration Plan: Roomly → Next.js + FastAPI
 
 Status: **Milestone 1 backend is implemented** (`apps/api`, 68 passing tests). Frontend (`apps/web`) and milestones 2–3 are not started.
 

@@ -492,7 +492,7 @@ export const Reports: React.FC = () => {
         <div className="pb-3 mb-1 border-b-2 border-indigo-600 flex items-end justify-between">
           <div>
             <h1 className="text-xl font-bold text-slate-900">Reports & Analytics</h1>
-            <p className="text-xs text-slate-500 mt-0.5">ConferenceHub — Operational Insights</p>
+            <p className="text-xs text-slate-500 mt-0.5">Roomly — Operational Insights</p>
           </div>
           <div className="text-right text-xs text-slate-500 leading-relaxed">
             <p className="font-semibold text-slate-700">Period: {startDate || 'All time'} — {endDate || 'Today'}</p>

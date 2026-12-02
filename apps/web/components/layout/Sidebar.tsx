@@ -55,7 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, setActiveView, isO
               <LayoutDashboard size={18} className="text-white" />
             </div>
             <div className={`${collapsed ? 'lg:hidden' : ''}`}>
-              <h1 className="text-lg font-bold text-slate-900 tracking-tight leading-tight">{settings.portalName || 'ConferenceHub'}</h1>
+              <h1 className="text-lg font-bold text-slate-900 tracking-tight leading-tight">{settings.portalName || 'Roomly'}</h1>
               <p className="text-[10px] text-slate-400 font-medium uppercase tracking-widest">Booking Portal</p>
             </div>
           </div>

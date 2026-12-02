@@ -9,7 +9,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.db.session import engine
 from app.routers import (attachments, audit, auth, blocked_slots, bookings, reference, rooms, service_requests,
-                         settings as settings_router, users)
+                         settings as settings_router, status, users)
 
 
 @asynccontextmanager
@@ -18,7 +18,14 @@ async def lifespan(_: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title="ConferenceHub API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="Roomly API",
+    version="0.1.0",
+    description="Meeting-room booking backend. Status page at `/`, health probe at `/api/health`, "
+                "detailed status at `/api/status`. Authenticate via `POST /api/auth/login` and send the token "
+                "as `Authorization: Bearer <token>`.",
+    lifespan=lifespan,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
@@ -28,7 +35,7 @@ app.add_middleware(
 )
 
 for r in (auth.router, users.router, rooms.router, blocked_slots.router, bookings.router,
-          audit.router, settings_router.router, service_requests.router, attachments.router, *reference.routers):
+          audit.router, settings_router.router, service_requests.router, attachments.router, status.router, *reference.routers):
     app.include_router(r)
 
 

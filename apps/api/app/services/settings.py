@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import AppSetting
 
 PORTAL_DEFAULTS = {
-    "portalName": "ConferenceHub",
+    "portalName": "Roomly",
     "maxBookingDuration": 2,  # hours; applies to everyone
     "maxAdvanceBookingDays": 365,
     "autoApproveBookings": True,
