@@ -1,4 +1,5 @@
 import { PortalSettings } from '../../types';
+import { partsInZone } from './portalTime';
 
 /** ISO weekday (1 = Monday ... 7 = Sunday) of a local date. */
 export const isoWeekday = (d: Date): number => (d.getDay() === 0 ? 7 : d.getDay());
@@ -13,7 +14,9 @@ export const getClosedDays = (settings: Pick<PortalSettings, 'workingDays' | 'al
   return [1, 2, 3, 4, 5, 6, 7].filter(d => !open.includes(d));
 };
 
-export const isClosedDay = (d: Date, closedDays: number[]): boolean => closedDays.includes(isoWeekday(d));
+/** With `tz` the weekday is evaluated in that zone (portal timezone); without it, in the browser zone. */
+export const isClosedDay = (d: Date, closedDays: number[], tz?: string | null): boolean =>
+  closedDays.includes(tz ? partsInZone(d, tz).isoWeekday : isoWeekday(d));
 
 const parseHM = (s: string | undefined, fallback: number): number => {
   const m = (s || '').match(/^(\d{1,2}):(\d{2})/);
@@ -39,12 +42,12 @@ export const officeHoursLabel = (settings: Pick<PortalSettings, 'workStart' | 'w
 };
 
 /** True when [start, end] falls outside office hours (warning only, never a block). */
-export const isOutsideOfficeHours = (start: Date, end: Date, settings: Pick<PortalSettings, 'workStart' | 'workEnd'>): boolean => {
+export const isOutsideOfficeHours = (start: Date, end: Date, settings: Pick<PortalSettings, 'workStart' | 'workEnd'> & { timezone?: string | null }): boolean => {
   if (isNaN(start.getTime()) || isNaN(end.getTime())) return false;
   const { start: ws, end: we } = getOfficeMinutes(settings);
-  const s = start.getHours() * 60 + start.getMinutes();
-  const e = end.getHours() * 60 + end.getMinutes();
-  return s < ws || s > we || e > we || end.getDate() !== start.getDate();
+  const sp = partsInZone(start, settings.timezone);
+  const ep = partsInZone(end, settings.timezone);
+  return sp.minutes < ws || sp.minutes > we || ep.minutes > we || ep.dateStr !== sp.dateStr;
 };
 
 const DAY_NAMES = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];

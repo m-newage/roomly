@@ -27,7 +27,18 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(err.error || `Request failed: ${res.status}`);
   }
-  return res.json();
+  if (res.status === 204) return null as T;
+  const text = await res.text();
+  if (!text) return null as T;
+  return JSON.parse(text) as T;
+}
+
+function notifyUnauthorized(status: number, hadToken: boolean) {
+  if (status === 401 && hadToken) {
+    sessionStorage.removeItem('smartbook_token');
+    sessionStorage.removeItem('smartbook_auth');
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('roomly:unauthorized'));
+  }
 }
 
 // ─── Auth ────────────────────────────────────────────────
@@ -243,6 +254,7 @@ export const attachmentsApi = {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: formData,
     });
+    notifyUnauthorized(res.status, !!token);
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
       throw new Error(err.error || `Upload failed: ${res.status}`);
@@ -268,6 +280,7 @@ export const attachmentsApi = {
     const res = await fetch(`${API_BASE}/attachments/${encodeURIComponent(attachmentId)}/download`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
+    notifyUnauthorized(res.status, !!token);
     if (!res.ok) throw new Error(`Download failed: ${res.status}`);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

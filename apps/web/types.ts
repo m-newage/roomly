@@ -81,6 +81,8 @@ export interface RecurrenceRule {
 
 export interface RecurringBookingsResult {
   created: number;
+  /** Ids of the bookings that were created */
+  createdIds: string[];
   /** Occurrences that could not be booked, with the server's reason (e.g. a conflict) */
   skipped: { date: Date; reason: string }[];
   /** True when the range held more than MAX_RECURRING_INSTANCES occurrences and the rest were dropped */

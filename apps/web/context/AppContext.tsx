@@ -56,12 +56,12 @@ interface AppContextType extends AppState {
 
   // Utility
   isRoleAllowed: (allowedRoles: UserRole[]) => boolean;
-  updateSettings: (updates: Partial<PortalSettings>) => void;
+  updateSettings: (updates: Partial<PortalSettings>) => Promise<boolean>;
   updateSmtpSettings: (updates: Partial<SmtpSettings>) => void;
 
   // User Management
   addManagedUser: (user: Omit<ManagedUser, 'id'> & { password?: string }) => Promise<boolean>;
-  updateManagedUser: (user: ManagedUser) => void;
+  updateManagedUser: (user: ManagedUser) => Promise<boolean>;
   reloadManagedUsers: () => Promise<void>;
   deleteManagedUser: (id: string) => void;
 
@@ -115,7 +115,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [currentUser, setCurrentUser] = useState<User>(ANONYMOUS_USER);
   const currentUserRef = useRef<User>(ANONYMOUS_USER);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [bookings, setBookingsRaw] = useState<Booking[]>([]);
+  // Timestamp of the last local mutation of bookings; a poll that started earlier must not overwrite newer state.
+  const lastBookingMutationRef = useRef(0);
+  const setBookings = useCallback((v: React.SetStateAction<Booking[]>) => {
+    lastBookingMutationRef.current = Date.now();
+    setBookingsRaw(v);
+  }, []);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [viewDate, setViewDate] = useState<Date>(new Date());
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
@@ -187,7 +193,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         facilitiesApi.getAll().catch(() => []),
       ]);
       setRooms(roomsData);
-      setBookings(bookingsData.map((b: any) => ({ ...b, startTime: new Date(b.startTime), endTime: new Date(b.endTime), editedAt: b.editedAt ? new Date(b.editedAt) : undefined, serviceRequests: (b.serviceRequests || []).map((sr: any) => ({ ...sr, completedAt: sr.completedAt ? new Date(sr.completedAt) : undefined, createdAt: new Date(sr.createdAt) })) })));
+      setBookingsRaw(bookingsData.map((b: any) => ({ ...b, startTime: new Date(b.startTime), endTime: new Date(b.endTime), editedAt: b.editedAt ? new Date(b.editedAt) : undefined, serviceRequests: (b.serviceRequests || []).map((sr: any) => ({ ...sr, completedAt: sr.completedAt ? new Date(sr.completedAt) : undefined, createdAt: new Date(sr.createdAt) })) })));
       if (usersData.length > 0) setManagedUsers(usersData);
       setCompanies(companiesData);
       setDepartments(depsData);
@@ -218,7 +224,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const now = Date.now();
       bookings.forEach(b => {
         if (b.userId !== currentUser.id) return;
-        if (b.status === BookingStatus.CANCELLED) return;
+        if (!blocksRoom(b.status)) return;
         const msUntil = b.startTime.getTime() - now;
         if (msUntil > 0 && msUntil <= 15 * 60 * 1000) {
           if (!notifiedUpcomingRef.current.has(b.id)) {
@@ -279,10 +285,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const poll = async () => {
       if (inFlight || document.hidden) return;
       inFlight = true;
+      const startedAt = Date.now();
       try {
         const data = await bookingsApi.getAll();
         if (!active) return;
-        setBookings(data.map((b: any) => ({
+        if (lastBookingMutationRef.current >= startedAt) return; // a local change landed mid-request; next poll will catch up
+        setBookingsRaw(data.map((b: any) => ({
           ...b,
           startTime: new Date(b.startTime),
           endTime: new Date(b.endTime),
@@ -519,6 +527,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     let created = 0;
+    const createdIds: string[] = [];
     const skipped: RecurringBookingsResult['skipped'] = [];
     for (const date of dates) {
       const startTime = new Date(date);
@@ -544,6 +553,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           })),
         }]);
         created++;
+        createdIds.push(newBooking.id);
       } catch (err: any) {
         skipped.push({ date: startTime, reason: err?.message || 'Could not be booked' });
       }
@@ -552,7 +562,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (created > 0) {
       addNotification('success', `${created} recurring booking${created !== 1 ? 's' : ''} created for "${bookingData.title}".`);
     }
-    return { created, skipped, capped };
+    return { created, createdIds, skipped, capped };
   }, [addNotification]);
 
   const editBooking = useCallback(async (id: string, updates: Partial<Omit<Booking, 'id' | 'userId' | 'userName'>>): Promise<boolean> => {
@@ -618,12 +628,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [bookings, currentUser, isRoleAllowed, addNotification]);
 
   const cancelBookingSeries = useCallback(async (recurrenceId: string, fromNow = false, cancellationReason?: string) => {
-    const now = new Date();
     try {
       const result = await bookingsApi.cancelSeries(recurrenceId, fromNow, cancellationReason);
+      const cancelledIds = new Set(result.ids || []);
       setBookings(prev => prev.map(b => {
         if (b.recurrenceId !== recurrenceId) return b;
-        if (fromNow && b.startTime <= now) return b; // leave past/completed untouched
+        if (!cancelledIds.has(b.id)) return b;
         return { ...b, status: BookingStatus.CANCELLED };
       }));
       addNotification('info', `${result.cancelled} recurring booking${result.cancelled !== 1 ? 's' : ''} cancelled.`);
@@ -740,8 +750,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Blocked Slots
   const addBlockedSlot = useCallback(async (slotData: Omit<BlockedSlot, 'id'>) => {
-    if (!isRoleAllowed([UserRole.RECEPTION, UserRole.ADMIN])) {
-      addNotification('error', 'Only reception or admin can block rooms.');
+    if (!isRoleAllowed([UserRole.ADMIN])) {
+      addNotification('error', 'Only admins can block rooms.');
       return;
     }
     try {
@@ -757,8 +767,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [rooms, currentUser, isRoleAllowed, addNotification]);
 
   const removeBlockedSlot = useCallback(async (id: string) => {
-    if (!isRoleAllowed([UserRole.RECEPTION, UserRole.ADMIN])) {
-      addNotification('error', 'Only reception or admin can unblock rooms.');
+    if (!isRoleAllowed([UserRole.ADMIN])) {
+      addNotification('error', 'Only admins can unblock rooms.');
       return;
     }
     try {
@@ -773,15 +783,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateSettings = useCallback(async (updates: Partial<PortalSettings>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) {
       addNotification('error', 'Only admins can modify settings.');
-      return;
+      return false;
     }
     const newSettings = { ...settings, ...updates };
     try {
       await settingsApi.updatePortal(newSettings);
       setSettings(newSettings);
       addNotification('success', 'Settings saved successfully.');
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to save settings.');
+      return false;
     }
   }, [settings, currentUser, isRoleAllowed, addNotification]);
 
@@ -821,13 +833,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, []);
 
   const updateManagedUser = useCallback(async (user: ManagedUser) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage users.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage users.'); return false; }
     try {
       const updated = await usersApi.update(user.id, user) as any;
       setManagedUsers(prev => prev.map(u => u.id === user.id ? updated : u));
       addNotification('success', `User "${user.name}" updated.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to update user.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 

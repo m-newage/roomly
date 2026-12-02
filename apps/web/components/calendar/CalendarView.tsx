@@ -3,8 +3,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { Room, Booking, BookingStatus, UserRole, blocksRoom } from '../../types';
-import { format, addDays, isSameDay, startOfWeek } from 'date-fns';
-import { ChevronLeft, ChevronRight, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff, Wrench, Video } from 'lucide-react';
+import { format, addDays, isSameDay, startOfWeek, parseISO, isValid } from 'date-fns';
+import { ChevronLeft, ChevronRight, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff, Wrench, Video, LocateFixed } from 'lucide-react';
 import { isMaintenanceReason } from '../../utils/blockedSlots';
 import { BookingModal } from '../modals/BookingModal';
 import { BookingDetail } from '../bookings/BookingDetail';
@@ -49,7 +49,7 @@ const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight
   const top = (hourFrac - startHour) * slotHeight;
   const now = new Date();
   return (
-    <div className="absolute left-0 right-0 z-10 pointer-events-none" style={{ top: `${top}px` }}>
+    <div data-calendar-current-time="true" className="absolute left-0 right-0 z-10 pointer-events-none" style={{ top: `${top}px` }}>
       <div className="flex items-center">
         {showLabel && <div className="w-16 flex justify-end pr-1">
           <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-1 rounded">{format(now, 'h:mm')}</span>
@@ -68,13 +68,49 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
   const [selectedBlock, setSelectedBlock] = useState<string>('ALL');
   const [selectedRoom, setSelectedRoom] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedSlot, setSelectedSlot] = useState<{room: Room, time: Date} | null>(null);
+  const [selectedSlot, setSelectedSlot] = useState<{room: Room, time: Date, durationHours?: number} | null>(null);
   const [isCompact, setIsCompact] = useState<boolean | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('day');
+  const calendarUrlInitialized = React.useRef(false);
   const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
   const [editBooking, setEditBooking] = useState<Booking | null>(null);
   const [showAllHours, setShowAllHours] = useState(false);
+  const [finderOpen, setFinderOpen] = useState(false);
+  const [finderStart, setFinderStart] = useState(() => {
+    const next = new Date();
+    next.setMinutes(Math.ceil(next.getMinutes() / 30) * 30, 0, 0);
+    return format(next, "yyyy-MM-dd'T'HH:mm");
+  });
+  const [finderDuration, setFinderDuration] = useState(1);
+  const [finderCapacity, setFinderCapacity] = useState(2);
+  const [finderResults, setFinderResults] = useState<Room[]>([]);
+  const [finderSearched, setFinderSearched] = useState(false);
+  useEffect(() => {
+    if (!showNavigator) { calendarUrlInitialized.current = true; return; }
+    const params = new URLSearchParams(window.location.search);
+    const dateParam = params.get('date');
+    if (dateParam) {
+      const parsed = parseISO(dateParam);
+      if (isValid(parsed)) setViewDate(parsed);
+    }
+    const mode = params.get('view');
+    if (mode === 'day' || mode === 'week') setViewMode(mode);
+    const room = params.get('room');
+    if (room) setSelectedRoom(room);
+    calendarUrlInitialized.current = true;
+  // The URL is the initial source for calendar state; context date changes are synchronized below.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showNavigator]);
+  useEffect(() => {
+    if (!showNavigator || !calendarUrlInitialized.current) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('date', format(viewDate, 'yyyy-MM-dd'));
+    url.searchParams.set('view', viewMode);
+    if (selectedRoom) url.searchParams.set('room', selectedRoom);
+    else url.searchParams.delete('room');
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }, [viewDate, viewMode, selectedRoom, showNavigator]);
   const closedDays = getClosedDays(settings);
   const office = getOfficeMinutes(settings);
   const DEFAULT_START_HOUR = Math.floor(office.start / 60);
@@ -167,6 +203,38 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
   const handlePreviousDay = () => setViewDate(addDays(viewDate, viewMode === 'week' ? -7 : -1));
   const handleNextDay = () => setViewDate(addDays(viewDate, viewMode === 'week' ? 7 : 1));
   const handleToday = () => setViewDate(new Date());
+  const jumpToNow = () => {
+    const now = new Date();
+    setViewDate(now);
+    setViewMode('day');
+    setShowAllHours(true);
+    requestAnimationFrame(() => document.querySelector('[data-calendar-current-time]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  };
+
+  const findAvailableRooms = () => {
+    const start = new Date(finderStart);
+    const end = new Date(start.getTime() + finderDuration * 60 * 60 * 1000);
+    const available = filteredRooms.filter(room => start > new Date() && !isClosedDay(start, closedDays) &&
+      (!settings.maintenanceMode || currentUser.role === UserRole.ADMIN) &&
+      room.capacity >= finderCapacity &&
+      ![...(roomBookings.get(room.id) ?? []), ...(blocksByRoom.get(room.id) ?? [])].some(entry =>
+        entry.startTime < end && entry.endTime > start
+      ));
+    setFinderResults(available);
+    setFinderSearched(true);
+  };
+
+  const chooseFinderRoom = (room: Room) => {
+    const start = new Date(finderStart);
+    setViewDate(start);
+    setViewMode('day');
+    setSelectedRoom(room.id);
+    setShowAllHours(true);
+    setFinderOpen(false);
+    setSelectedSlot({ room, time: start, durationHours: finderDuration });
+    setEditBooking(null);
+    setIsModalOpen(true);
+  };
 
   const weekStart = startOfWeek(viewDate, { weekStartsOn: 1 });
   const weekEnd = addDays(weekStart, 6);
@@ -214,6 +282,10 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
           The office is closed on {format(date, 'EEEE')}. Bookings are not available for this day.
         </div>
       )}
+      <div className="sticky top-0 z-30 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900/95" aria-label={`Pinned schedule for ${format(date, 'EEEE, MMMM d')}`}>
+        <span className="mr-1 text-xs font-bold text-slate-800 dark:text-slate-100">{format(date, 'EEE, MMM d')}</span>
+        {filteredRooms.map(room => <span key={room.id} className="max-w-40 truncate rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">{room.name}</span>)}
+      </div>
       <div
         role="region"
         aria-label={`Room schedule for ${format(date, 'EEEE, MMMM d')}`}
@@ -222,8 +294,8 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
       >
         <div className={timelineStyles.dayGrid} style={{ minWidth: 64 + filteredRooms.length * 150 }}>
         {/* Header Row (Rooms) */}
-        <div className="flex border-b border-slate-200 bg-white">
-          <div className="w-16 flex-shrink-0 p-2 border-r border-slate-200 bg-gradient-to-b from-slate-50 to-slate-100/80 flex flex-col justify-center">
+        <div className="sticky top-0 z-20 flex border-b border-slate-200 bg-white">
+          <div className="sticky left-0 z-30 w-16 flex-shrink-0 p-2 border-r border-slate-200 bg-gradient-to-b from-slate-50 to-slate-100/80 flex flex-col justify-center">
             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Time</span>
           </div>
           {filteredRooms.map(room => {
@@ -263,7 +335,6 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
             const slotEnd = atHour(date, hour + 1);
             const slotLabel = `${format(slotTime, 'h:mm a')} – ${format(slotEnd, 'h:mm a')}`;
             const isPast = slotTime <= now;
-
             return (
             <div key={hour} className={`flex ${timelineStyles.hour}`} style={{ height: slotHeight }}>
               <div className="w-16 flex-shrink-0 px-1 py-1 text-right border-r border-slate-200 bg-gradient-to-r from-slate-50/80 to-white flex items-start justify-end">
@@ -274,7 +345,7 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
                 const blockedSlot = blocks.find(entry => overlaps(entry, slotTime.getTime(), slotEnd.getTime()));
                 const blocked = !!blockedSlot;
                 const maintenance = blockedSlot && isMaintenanceReason(blockedSlot.reason);
-                const canBook = !booking && !blocked && !isPast && !dayClosed &&
+                const canBook = !dayClosed &&
                   (!settings.maintenanceMode || currentUser.role === UserRole.ADMIN);
 
                 return (
@@ -295,18 +366,22 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
                       </div>
                     )}
 
-                    {canBook && (
-                      <button
-                        type="button"
-                        aria-label={`Book ${room.name}, ${format(date, 'EEEE, MMMM d')} at ${format(slotTime, 'h:mm a')}`}
-                        className="group absolute inset-0 grid place-items-center hover:bg-indigo-50/30 focus-visible:bg-indigo-50/30"
-                        onClick={() => handleSlotClick(room, slotTime)}
-                      >
+                    {canBook && [0, 30].map(minutes => {
+                      const halfStart = new Date(slotTime.getTime() + minutes * 60_000);
+                      const halfEnd = new Date(halfStart.getTime() + 30 * 60_000);
+                      const available = halfStart > now && !scheduled.some(entry => entry.startTime < halfEnd && entry.endTime > halfStart) &&
+                        !blocks.some(entry => entry.startTime < halfEnd && entry.endTime > halfStart);
+                      if (!available) return null;
+                      return <button key={minutes} type="button"
+                        aria-label={`Book ${room.name}, ${format(date, 'EEEE, MMMM d')} at ${format(halfStart, 'h:mm a')}`}
+                        className="group absolute inset-x-0 z-[1] grid h-1/2 place-items-center hover:bg-indigo-50/30 focus-visible:bg-indigo-50/30"
+                        style={{ top: minutes === 0 ? 0 : '50%' }}
+                        onClick={() => handleSlotClick(room, halfStart)}>
                         <span aria-hidden="true" className="invisible rounded-lg bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white group-hover:visible group-focus-visible:visible">
-                          Book {slotLabel}
+                          Book {format(halfStart, 'h:mm a')} – {format(halfEnd, 'h:mm a')}
                         </span>
-                      </button>
-                    )}
+                      </button>;
+                    })}
                   </div>
                 );
               })}
@@ -428,6 +503,9 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
             <button onClick={handleToday} className="px-2.5 py-1.5 text-xs font-bold text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors">
               Today
             </button>
+          <button type="button" onClick={jumpToNow} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50" aria-label="Jump to now">
+            <LocateFixed size={13} /> Now
+          </button>
             <div aria-live="polite" className="text-center min-w-[120px] px-2">
               <span className="block font-bold text-slate-900 text-sm">
                 {viewMode === 'week' ? weekLabel : format(viewDate, 'EEEE')}
@@ -507,9 +585,34 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
             {showAllHours ? 'Core hours' : '24 hours'}
           </button>}
 
+          <button type="button" onClick={() => { setFinderOpen(value => !value); setFinderResults([]); setFinderSearched(false); }}
+            className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">
+            Find a room
+          </button>
+
 
         </div>
       </div>
+
+      {finderOpen && <section aria-label="Find an available room" className="grid gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 sm:grid-cols-[minmax(12rem,1fr)_8rem_8rem_auto] sm:items-end">
+        <label className="grid gap-1 text-xs font-semibold text-slate-700">Start time
+          <input aria-label="Finder start time" type="datetime-local" step="1800" value={finderStart} onChange={event => setFinderStart(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm" />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold text-slate-700">Duration
+          <select aria-label="Finder duration" value={finderDuration} onChange={event => setFinderDuration(Number(event.target.value))} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm">
+            {[0.5, 1, 1.5, 2, 3, 4].map(value => <option key={value} value={value}>{value} {value === 1 ? 'hour' : 'hours'}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs font-semibold text-slate-700">People
+          <input aria-label="Finder capacity" type="number" min={1} value={finderCapacity} onChange={event => setFinderCapacity(Math.max(1, Number(event.target.value) || 1))} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm" />
+        </label>
+        <button type="button" onClick={findAvailableRooms} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Search availability</button>
+        {finderResults.length > 0 ? <div className="sm:col-span-4 flex flex-wrap gap-2" aria-live="polite">
+          {finderResults.map(room => <button key={room.id} type="button" onClick={() => chooseFinderRoom(room)} className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-left text-sm font-semibold text-indigo-800 hover:border-indigo-400">
+            {room.name}<span className="ml-2 text-xs font-normal text-slate-500">Up to {room.capacity}</span>
+          </button>)}
+        </div> : finderSearched ? <p className="sm:col-span-4 text-xs text-slate-500" aria-live="polite">No rooms are available for these requirements.</p> : null}
+      </section>}
 
       {/* Calendar Grid(s) */}
 
@@ -558,6 +661,10 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
         );
       })}
 
+      {isCompact === false && viewMode === 'week' && <div className="sticky top-0 z-30 flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900/95" aria-label={`Pinned schedule for ${weekLabel}`}>
+        <span className="mr-1 text-xs font-bold text-slate-800 dark:text-slate-100">{weekLabel}</span>
+        {filteredRooms.map(room => <span key={room.id} className="max-w-40 truncate rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">{room.name}</span>)}
+      </div>}
       {isCompact === false && (viewMode === 'day' ? renderDayGrid(viewDate) : <CalendarWeekGrid
         dates={displayedDays}
         hours={timeSlots}
@@ -579,6 +686,7 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
           onClose={() => { setIsModalOpen(false); setEditBooking(null); }}
           preSelectedRoom={selectedSlot.room}
           preSelectedTime={selectedSlot.time}
+          presetDurationHours={selectedSlot.durationHours}
           existingBooking={editBooking}
         />,
         document.body

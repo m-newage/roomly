@@ -59,6 +59,7 @@
 .slot span { visibility: hidden; }
 .slot:hover, .slot:focus-visible { background: var(--slot-hover); }
 .slot:hover span, .slot:focus-visible span { visibility: visible; }
+.halfSlot { inset-inline: 0; width: 100%; }
 
 .event {
   position: absolute;

@@ -1,5 +1,6 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
+import { roleLabel } from '../shared/roleLabels';
 import { useApp } from '../../context/AppContext';
 import { UserRole, BookingStatus } from '../../types';
 import { CalendarDays, LayoutDashboard, MonitorSmartphone, Settings, Clock, LogOut, Users, X, Coffee, PanelLeftClose, PanelLeftOpen, ChevronUp, ShieldCheck, FileBarChart2, Inbox } from 'lucide-react';
@@ -105,7 +106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, setActiveView, isO
                 <ShieldCheck size={17} strokeWidth={1.8} aria-hidden="true" />
                 <div className={styles.profileText}>
                   <p className={styles.menuRoleName}>{settings.portalName || 'Roomly'}</p>
-                  <p className={styles.menuRoleSub}>{currentUser.role.toLowerCase().replace(/_/g, ' ')}</p>
+                  <p className={styles.menuRoleSub}>{roleLabel(currentUser.role)}</p>
                 </div>
               </div>
               <div className={styles.menuDivider} />
@@ -124,11 +125,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, setActiveView, isO
             </div>
           )}
           <button type="button" className={styles.profile} onClick={() => setMenuOpen(o => !o)} aria-haspopup="menu" aria-expanded={menuOpen}
-            title={collapsed ? `${currentUser.name} · ${currentUser.role.toLowerCase().replace(/_/g, ' ')}` : undefined}>
+            title={collapsed ? `${currentUser.name} · ${roleLabel(currentUser.role)}` : undefined}>
             <div className={styles.avatar}>{initials}</div>
             <div className={styles.profileText}>
               <p className={styles.userName}>{currentUser.name}</p>
-              <p className={styles.userRole}>{currentUser.role.toLowerCase().replace(/_/g, ' ')}</p>
+              <p className={styles.userRole}>{roleLabel(currentUser.role)}</p>
             </div>
             <ChevronUp size={16} className={`${styles.profileChevron} ${menuOpen ? styles.chevronOpen : ''}`} aria-hidden="true" />
           </button>

@@ -4,7 +4,7 @@ const noMatch = 'roomly-e2e-no-match-7f948a';
 
 async function openRoute(page: Page, name: string, path: string) {
   await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`${path}$`));
+  await expect(page).toHaveURL(new RegExp(`${path}(?:\\?.*)?$`));
 }
 
 test.describe('signed-in admin', () => {
@@ -349,6 +349,147 @@ test.describe('signed-in admin', () => {
     await page.getByLabel('Filter by room').selectOption('Birch');
     await expect(cedarRoom).toHaveCount(0);
     await expect(birch).toBeVisible();
+  });
+
+  test('day and week expose direct half-hour booking targets', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-02T10:00:00+05:30'));
+    await page.reload();
+    await openRoute(page, 'Calendar', '/calendar');
+    const main = page.getByRole('main');
+    const target = 'Book Boardroom, Wednesday, December 2 at 10:30 AM';
+    await main.getByRole('button', { name: target }).click();
+    await expect(page.getByRole('heading', { name: 'New Booking', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await main.getByRole('button', { name: 'Week', exact: true }).click();
+    await main.getByRole('button', { name: target.replace('Boardroom, ', '') }).click();
+    await expect(page.getByRole('heading', { name: 'New Booking', exact: true })).toBeVisible();
+    await expect(page.getByText(/10:30 AM – 11:30 AM/)).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  });
+
+  test('Jump to now reveals and scrolls to a time outside core hours', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-02T20:00:00+05:30'));
+    await page.reload();
+    await openRoute(page, 'Calendar', '/calendar');
+    const main = page.getByRole('main');
+    await main.getByRole('button', { name: 'Jump to now' }).click();
+    await expect(main.getByRole('button', { name: 'Core hours', exact: true })).toBeVisible();
+    await expect(main.locator('[data-calendar-current-time]')).toBeVisible();
+    await expect.poll(() => main.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  });
+
+  test('room finder accounts for duration and capacity and opens the matching slot', async ({ page }) => {
+    const rooms = [
+      { id: 'small', name: 'Small Room', block: 'Main', facilities: [], capacity: 4, type: 'Conference' },
+      { id: 'large', name: 'Large Room', block: 'Main', facilities: [], capacity: 10, type: 'Conference' },
+    ];
+    await page.route('**/api/rooms', route => route.fulfill({ json: rooms }));
+    await page.route('**/api/bookings', route => route.fulfill({ json: [{
+      id: 'small-booking', roomId: 'small', title: 'Busy', status: 'CONFIRMED', meetingMode: 'IN_PERSON', userId: 'other', userName: 'Other',
+      startTime: '2026-12-02T11:00:00+05:30', endTime: '2026-12-02T12:00:00+05:30', participants: 2, itRequirements: { status: 'COMPLETED' }, serviceRequests: [],
+    }] }));
+    await page.route('**/api/blocked-slots', route => route.fulfill({ json: [] }));
+    await page.clock.setFixedTime(new Date('2026-12-02T10:00:00+05:30'));
+    await page.reload();
+    await openRoute(page, 'Calendar', '/calendar');
+    const main = page.getByRole('main');
+    await main.getByRole('button', { name: 'Find a room', exact: true }).click();
+    await main.getByLabel('Finder start time').fill('2026-12-02T10:30');
+    await main.getByLabel('Finder duration').selectOption('1');
+    await main.getByLabel('Finder capacity').fill('6');
+    await main.getByRole('button', { name: 'Search availability' }).click();
+    await expect(main.getByRole('button', { name: /Large Room.*Up to 10/ })).toBeVisible();
+    await expect(main.getByRole('button', { name: /Small Room/ })).toHaveCount(0);
+    await main.getByRole('button', { name: /Large Room.*Up to 10/ }).click();
+    await expect(page.getByRole('heading', { name: 'New Booking', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Large Room', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Start minute')).toHaveValue('30');
+  });
+
+  test('calendar date, mode, and room filter are restored from the URL', async ({ page }) => {
+    await page.route('**/api/rooms', route => route.fulfill({ json: [
+      { id: 'birch', name: 'Birch', block: 'Main', facilities: [], capacity: 8, type: 'Conference' },
+      { id: 'cedar', name: 'Cedar', block: 'Main', facilities: [], capacity: 8, type: 'Conference' },
+    ] }));
+    await page.clock.setFixedTime(new Date('2026-12-02T10:00:00+05:30'));
+    await page.goto('/calendar?date=2026-12-09&view=week&room=cedar');
+    const main = page.getByRole('main');
+    await expect(main.getByRole('button', { name: 'Week', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(main.getByLabel('Filter by room')).toHaveValue('cedar');
+    await expect(main.getByText('Dec 7 – Dec 13', { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/date=2026-12-09.*view=week.*room=cedar/);
+    await page.reload();
+    await expect(main.getByRole('button', { name: 'Week', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(main.getByLabel('Filter by room')).toHaveValue('cedar');
+  });
+
+  test('employee room request is approved by a separate lead session and appears confirmed to requester', async ({ browser, baseURL }) => {
+    const contextFor = async (actor: { id: string; name: string; role: string; domainId: string; email: string }) => {
+      const context = await browser.newContext({ baseURL });
+      const page = await context.newPage();
+      await page.addInitScript(savedToken => sessionStorage.setItem('smartbook_token', savedToken), token);
+      await page.route('**/api/auth/me', route => route.fulfill({ json: { ...actor, token } }));
+      await page.route('**/api/rooms', route => route.fulfill({ json: [
+        { id: 'approval-room', name: 'Approval Room', block: 'Main', facilities: [], capacity: 8, type: 'Conference' },
+      ] }));
+      await page.route('**/api/companies', route => route.fulfill({ json: [{ id: 'approval-company', name: 'Approval Co', code: 'AC', active: true }] }));
+      await page.route('**/api/departments', route => route.fulfill({ json: [{ id: 'approval-dept', name: 'Product', companyIds: ['approval-company'], active: true }] }));
+      return { context, page };
+    };
+    const request = {
+      id: 'cross-session-room-request', roomId: 'approval-room', title: 'Cross-session approval check', status: 'REQUESTED', meetingMode: 'IN_PERSON',
+      userId: 'e2e-employee', userName: 'E2E Employee', company: 'Approval Co', department: 'Product', chairPerson: 'E2E Chair', participants: 2,
+      startTime: '2026-12-02T10:00:00+05:30', endTime: '2026-12-02T11:00:00+05:30', attendeeIds: [], agenda: '',
+      itRequirements: { status: 'COMPLETED' }, serviceRequests: [],
+    };
+    let sharedRequest: typeof request | null = null;
+    const setupBookingFlow = async (page: Page) => {
+      await page.route('**/api/bookings**', async route => {
+        const method = route.request().method();
+        if (method === 'POST' && new URL(route.request().url()).pathname === '/api/bookings') {
+          const payload = route.request().postDataJSON();
+          sharedRequest = { ...request, ...payload, id: request.id, status: 'REQUESTED' };
+          return route.fulfill({ status: 201, json: sharedRequest });
+        }
+        if (method === 'PATCH' && route.request().url().endsWith(`/${request.id}/status`)) {
+          sharedRequest = { ...request, ...sharedRequest, status: route.request().postDataJSON().status };
+          return route.fulfill({ json: sharedRequest });
+        }
+        return route.fulfill({ json: sharedRequest ? [sharedRequest] : [] });
+      });
+      await page.route('**/api/blocked-slots', route => route.fulfill({ json: [] }));
+    };
+    const employee = await contextFor({ id: 'e2e-employee', name: 'E2E Employee', role: 'EMPLOYEE', domainId: 'e2e-employee', email: 'employee@example.com' });
+    const lead = await contextFor({ id: 'e2e-lead', name: 'E2E Lead', role: 'TEAM_LEAD', domainId: 'e2e-lead', email: 'lead@example.com' });
+    try {
+      await setupBookingFlow(employee.page);
+      await employee.page.clock.setFixedTime(new Date('2026-12-02T09:00:00+05:30'));
+      await employee.page.goto('/calendar');
+      await employee.page.getByRole('button', { name: 'Book Approval Room, Wednesday, December 2 at 10:00 AM' }).click();
+      await employee.page.getByPlaceholder('e.g. Q3 Marketing Strategy').fill('Cross-session approval check');
+      await employee.page.getByRole('button', { name: 'Select company', exact: true }).click();
+      await employee.page.getByRole('button', { name: 'Approval Co', exact: true }).click();
+      await employee.page.getByRole('button', { name: 'Select department', exact: true }).click();
+      await employee.page.getByRole('button', { name: 'Product', exact: true }).click();
+      await employee.page.getByPlaceholder('Name of the person leading').fill('E2E Chair');
+      await employee.page.getByRole('button', { name: 'Send Room Request', exact: true }).click();
+      await expect(employee.page.getByText('Room request sent for approval')).toBeVisible();
+      expect(sharedRequest?.status).toBe('REQUESTED');
+
+      await setupBookingFlow(lead.page);
+      await lead.page.goto('/room-requests');
+      await expect(lead.page.getByText('Cross-session approval check', { exact: true })).toBeVisible();
+      await lead.page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await lead.page.getByRole('button', { name: 'Approve', exact: true }).last().click();
+      await expect.poll(() => sharedRequest?.status).toBe('CONFIRMED');
+
+      await employee.page.goto('/my-bookings');
+      await expect(employee.page.getByText('Cross-session approval check', { exact: true })).toBeVisible();
+      await expect(employee.page.getByText('Confirmed', { exact: true })).toBeVisible();
+    } finally {
+      await employee.context.close();
+      await lead.context.close();
+    }
   });
 
   test('session restore fetches the booking list once', async ({ page }) => {

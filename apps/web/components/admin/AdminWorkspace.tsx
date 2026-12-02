@@ -30,7 +30,7 @@ export const AdminWorkspace: React.FC = () => {
     {
       title: 'Infrastructure',
       items: [
-        { id: 'rooms', label: 'Rooms & Blocks', icon: Monitor, roles: [UserRole.RECEPTION, UserRole.ADMIN] },
+        { id: 'rooms', label: 'Rooms & Blocks', icon: Monitor, roles: [UserRole.ADMIN] },
       ]
     },
     {

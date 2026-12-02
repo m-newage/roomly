@@ -114,12 +114,12 @@ export function CalendarWeekGrid({
   return (
     <div role="region" aria-label="Weekly room schedule" tabIndex={0} className="min-w-0 overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className={styles.weekGrid} style={weekLayout}>
-        <div className="sticky left-0 z-20 border-b border-r border-slate-200 bg-slate-50 px-2 py-3 text-xs font-medium text-slate-500">Time</div>
+        <div className="sticky top-0 left-0 z-40 border-b border-r border-slate-200 bg-slate-50 px-2 py-3 text-xs font-medium text-slate-500">Time</div>
         {dates.map(date => {
           const label = format(date, 'EEEE, MMMM d');
           const today = isSameDay(date, now);
           return (
-            <div key={label} className={`flex min-w-0 flex-col border-b border-r border-slate-200 last:border-r-0 ${today ? styles.todayHeading : 'bg-slate-50'}`}>
+            <div key={label} className={`sticky top-0 z-30 flex min-w-0 flex-col border-b border-r border-slate-200 last:border-r-0 ${today ? styles.todayHeading : 'bg-slate-50'}`}>
               <h3 className="flex-1 px-2 py-2">
                 <button type="button" aria-label={`Open ${label} in Day view`} aria-current={today ? 'date' : undefined}
                   className="flex w-full items-baseline gap-2 rounded text-left hover:text-indigo-600" onClick={() => onOpenDay(date)}>
@@ -150,7 +150,11 @@ export function CalendarWeekGrid({
           const start = atHour(date, firstHour);
           const end = atHour(date, lastHour);
           const closed = isClosed(date);
-          const slots = hours.map(hour => ({ hour, from: atHour(date, hour), to: atHour(date, hour + 1) }));
+          const slots = hours.flatMap(hour => [0, 30].map(minute => {
+            const from = atHour(date, hour);
+            from.setMinutes(minute);
+            return { hour, minute, from, to: new Date(from.getTime() + 30 * 60_000) };
+          }));
 
           return (
             <div key={label} role="group" aria-label={label} className={`${styles.weekRoomLanes} relative min-w-0 border-r border-slate-200 last:border-r-0 ${closed ? 'bg-slate-50' : ''}`}>
@@ -163,21 +167,22 @@ export function CalendarWeekGrid({
                 ];
                 return (
                   <div key={lane.id ?? 'virtual'} role="group" aria-label={lane.label} className="relative min-w-0 border-r border-slate-200 last:border-r-0">
-                    {slots.map(({ hour, from, to }) => {
-                      const room = lane.room;
-                      const available = room && canBook && !closed && from >= now &&
-                        !entries.some(entry => overlaps(entry, from, to));
-                      return (
-                        <div key={hour} className={styles.hour} style={{ height: HOUR_HEIGHT }}>
-                          {available && (
-                            <button type="button" className={styles.slot}
+                    {hours.map(hour => (
+                      <div key={hour} className={styles.hour} style={{ height: HOUR_HEIGHT }}>
+                        {slots.filter(slot => slot.hour === hour).map(({ minute, from, to }) => {
+                          const room = lane.room;
+                          const available = room && canBook && !closed && from >= now &&
+                            !entries.some(entry => overlaps(entry, from, to));
+                          return available ? (
+                            <button key={minute} type="button" className={`${styles.slot} ${styles.halfSlot}`}
+                              style={{ top: minute === 0 ? 0 : '50%', height: '50%' }}
                               aria-label={`Book ${room.name} on ${label} at ${format(from, 'h:mm a')}`} onClick={() => onBook(room, from)}>
-                              <span aria-hidden="true">Book</span>
+                              <span aria-hidden="true">Book {format(from, 'h:mm a')} – {format(to, 'h:mm a')}</span>
                             </button>
-                          )}
-                        </div>
-                      );
-                    })}
+                          ) : null;
+                        })}
+                      </div>
+                    ))}
                     {positionEntries(entries).map(({ entry, lane: overlapLane, lanes }) => {
                       const clippedStart = Math.max(entry.startTime.getTime(), start.getTime());
                       const clippedEnd = Math.min(entry.endTime.getTime(), end.getTime());

@@ -50,7 +50,7 @@ const DeltaBadge: React.FC<{ now: number; before: number; goodWhenDown?: boolean
   const good = goodWhenDown ? !up : up;
   const Icon = up ? ArrowUpRight : ArrowDownRight;
   return (
-    <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold ${good ? 'text-emerald-600' : 'text-rose-600'}`} title="Compared with the previous period of the same length">
+    <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold ${good ? 'text-emerald-600' : 'text-red-600'}`} title="Compared with the previous period of the same length">
       <Icon size={12} aria-hidden="true" />{Math.abs(d)}%<span className="sr-only"> {up ? 'up' : 'down'} versus previous period</span>
     </span>
   );
@@ -208,7 +208,7 @@ const ExportMenu: React.FC<{ groups: { title: string; items: ExportAction[] }[] 
               ))}
             </div>
           ))}
-          {error && <p role="alert" className="px-4 py-2 text-xs text-rose-600 border-t border-slate-100">{error}</p>}
+          {error && <p role="alert" className="px-4 py-2 text-xs text-red-600 border-t border-slate-100">{error}</p>}
         </div>
       )}
     </div>
@@ -295,7 +295,7 @@ export const Reports: React.FC = () => {
       </div>
 
       {/* Presets + section nav */}
-      <div className="sticky top-0 z-20 -mx-4 sm:-mx-6 xl:-mx-8 px-4 sm:px-6 xl:px-8 py-2 bg-slate-50/90 backdrop-blur border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      <div className="sticky top-0 z-20 -mx-4 sm:-mx-6 xl:-mx-8 px-4 sm:px-6 xl:px-8 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div role="group" aria-label="Quick date range" className="flex flex-wrap gap-1.5">
           {PRESETS.map(pr => (
             <button key={pr.label} type="button" aria-pressed={activePreset === pr.label} onClick={() => setRange(pr.range())}
@@ -328,7 +328,7 @@ export const Reports: React.FC = () => {
             sub={`avg. ${k.avgParticipants} participants`} {...link('room-requests', '/room-requests', 'Review room requests')} />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <Insight label="Busiest day" icon={Flame} tone="bg-rose-100 text-rose-500" value={report.busiestDay?.day ?? '—'} sub={report.busiestDay ? `${report.busiestDay.count} bookings · ${report.busiestDay.hours}h` : 'No booking data yet'} />
+          <Insight label="Busiest day" icon={Flame} tone="bg-red-100 text-red-500" value={report.busiestDay?.day ?? '—'} sub={report.busiestDay ? `${report.busiestDay.count} bookings · ${report.busiestDay.hours}h` : 'No booking data yet'} />
           <Insight label="Peak hour" icon={TrendingUp} tone="bg-indigo-100 text-indigo-600" value={report.peakHour?.label ?? '—'} sub={report.peakHour ? `${report.peakHour.count} bookings in progress` : 'No booking data yet'} />
           <Insight label="Most used room" icon={Sparkles} tone="bg-emerald-100 text-emerald-600" value={report.busiestRoom?.name ?? '—'} sub={report.busiestRoom ? `${report.busiestRoom.pct}% utilisation · ${report.busiestRoom.hours}h` : 'No booking data yet'} />
           <Insight label="Least used room" icon={TrendingDown} tone="bg-slate-100 text-slate-500" value={report.quietestRoom?.name ?? '—'} sub={report.quietestRoom ? `${report.quietestRoom.pct}% utilisation · ${report.quietestRoom.hours}h` : 'No rooms yet'} />

@@ -2,13 +2,14 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Room, Booking, BookingStatus, UserRole, MeetingMode, blocksRoom, ITRequirements, ServiceCategory, ServiceRequest, SERVICE_ITEMS, SERVICE_CATEGORY_LABELS, BookingAttachment, RecurrenceFrequency, RecurrenceRule, MAX_RECURRING_INSTANCES } from '../../types';
-import { format, addHours } from 'date-fns';
+import { format } from 'date-fns';
 import { X, Calendar, Clock, Monitor, CheckCircle, User, Briefcase, AlertTriangle, Mail, Plus, XCircle, MapPin, Users, ChevronDown, Search, Loader2, Coffee, Package, Paperclip, FileText, Repeat, Video, Globe } from 'lucide-react';
 import { DatePicker } from '../shared/DatePicker';
 import { usersApi, bookingsApi, attachmentsApi } from '../../services/api';
 import { isValidUrl } from '../../utils/url';
 import { isMaintenanceReason } from '../../utils/blockedSlots';
 import { getClosedDays, isClosedDay, isOutsideOfficeHours, officeHoursLabel } from '../shared/workingHours';
+import { resolveTz, partsInZone, zonedToInstant } from '../shared/portalTime';
 
 type Platform = NonNullable<ITRequirements['platform']>;
 const PLATFORMS: Platform[] = ['Zoom', 'Google Meet', 'Teams', 'Webex', 'Other'];
@@ -26,17 +27,27 @@ interface BookingModalProps {
   /** Meeting type to start with for a new booking. */
   presetMode?: MeetingMode;
   preSelectedTime: Date;
+  presetDurationHours?: number;
   existingBooking?: Booking | null;
   cloneFrom?: Booking | null;
 }
 
-export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelectedRoom = null, presetMode, preSelectedTime, existingBooking, cloneFrom }) => {
+export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelectedRoom = null, presetMode, preSelectedTime, presetDurationHours, existingBooking, cloneFrom }) => {
   const { addBooking, addRecurringBookings, editBooking, rooms, bookings, blockedSlots, companies, departments, managedUsers, currentUser, settings, updateUserEmail, addNotification, refreshBooking } = useApp();
   const isEmployee = currentUser.role === UserRole.EMPLOYEE;
   const maxDuration = settings.maxBookingDuration || 2;
   const isPrivileged = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.IT].includes(currentUser.role);
   const bookableRooms = rooms.filter(r => (!r.restricted || isPrivileged || r.allowedUserIds?.includes(currentUser.id)));
   const closedDays = getClosedDays(settings);
+  // Every booking time and office rule is interpreted in the portal timezone, not the browser's
+  const tz = resolveTz(settings.timezone);
+  const officeSettings = { ...settings, timezone: tz };
+  /** Wall-clock (portal zone) view of an instant as a browser-local Date, for date-fns formatting only */
+  const wall = (d: Date): Date => {
+    if (isNaN(d.getTime())) return d;
+    const p = partsInZone(d, tz);
+    return new Date(p.year, p.month - 1, p.day, p.hour, p.minute);
+  };
   const isEditMode = !!existingBooking;
   const canBookOnBehalf = [UserRole.IT, UserRole.RECEPTION, UserRole.ADMINISTRATION, UserRole.ADMIN].includes(currentUser.role);
 
@@ -60,6 +71,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   // Raw string so the field can be cleared while typing without producing NaN
   const [durationInput, setDurationInput] = useState('1');
   const setDuration = (hours: number) => setDurationInput(String(hours));
+  useEffect(() => {
+    if (presetDurationHours && !existingBooking) setDurationInput(String(presetDurationHours));
+  }, [presetDurationHours, preSelectedTime, existingBooking]);
   const parsedDuration = parseFloat(durationInput);
   const duration = Number.isFinite(parsedDuration) ? parsedDuration : 0;
   const [participants, setParticipants] = useState(2);
@@ -77,13 +91,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   }, [bookForUserId]);
 
   // Editable date/time fields
-  const [bookingDate, setBookingDate] = useState(format(preSelectedTime, 'yyyy-MM-dd'));
+  const [bookingDate, setBookingDate] = useState(partsInZone(preSelectedTime, tz).dateStr);
   const [bookingHourInput, setBookingHourInput] = useState(() => {
-    const h = preSelectedTime.getHours();
+    const h = partsInZone(preSelectedTime, tz).hour;
     return String(h === 0 ? 12 : h > 12 ? h - 12 : h);
   });
-  const [bookingMinute, setBookingMinute] = useState(String(preSelectedTime.getMinutes()).padStart(2, '0'));
-  const [bookingAmPm, setBookingAmPm] = useState<'AM' | 'PM'>(preSelectedTime.getHours() >= 12 ? 'PM' : 'AM');
+  const [bookingMinute, setBookingMinute] = useState(String(partsInZone(preSelectedTime, tz).minute).padStart(2, '0'));
+  const [bookingAmPm, setBookingAmPm] = useState<'AM' | 'PM'>(partsInZone(preSelectedTime, tz).hour >= 12 ? 'PM' : 'AM');
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(() => existingBooking ? existingBooking.roomId : (preSelectedRoom?.id ?? null));
   const [roomDropdownOpen, setRoomDropdownOpen] = useState(false);
   const selectedRoom: Room | null = (selectedRoomId && (rooms.find(r => r.id === selectedRoomId) || (preSelectedRoom?.id === selectedRoomId ? preSelectedRoom : null))) || null;
@@ -92,10 +106,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
 
   // Sync time fields when preSelectedTime changes (different slot clicked)
   useEffect(() => {
-    const h = preSelectedTime.getHours();
-    setBookingDate(format(preSelectedTime, 'yyyy-MM-dd'));
+    const zp = partsInZone(preSelectedTime, tz);
+    const h = zp.hour;
+    setBookingDate(zp.dateStr);
     setBookingHourInput(String(h === 0 ? 12 : h > 12 ? h - 12 : h));
-    setBookingMinute(String(preSelectedTime.getMinutes()).padStart(2, '0'));
+    setBookingMinute(String(zp.minute).padStart(2, '0'));
     setBookingAmPm(h >= 12 ? 'PM' : 'AM');
     if (!existingBooking) setSelectedRoomId(preSelectedRoom?.id ?? null);
     // Intentionally excludes existingBooking: re-sync only when a different slot/room is clicked.
@@ -105,8 +120,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   const parsedHour = Math.min(12, Math.max(1, parseInt(bookingHourInput) || 12));
   const parsedMinute = Math.min(59, Math.max(0, parseInt(bookingMinute) || 0));
   const hour24 = bookingAmPm === 'AM' ? (parsedHour === 12 ? 0 : parsedHour) : (parsedHour === 12 ? 12 : parsedHour + 12);
-  const computedStartTime = new Date(`${bookingDate}T${String(hour24).padStart(2, '0')}:${String(parsedMinute).padStart(2, '0')}:00`);
-  const computedEndTime = addHours(computedStartTime, duration);
+  const computedStartTime = zonedToInstant(bookingDate, hour24, parsedMinute, tz);
+  const computedEndTime = new Date(computedStartTime.getTime() + Math.round(duration * 3_600_000));
+  // On edit, an unchanged time must not be sent (and so not count as a reschedule)
+  const timesUnchanged = !!existingBooking
+    && Math.abs(existingBooking.startTime.getTime() - computedStartTime.getTime()) < 60_000
+    && Math.abs(existingBooking.endTime.getTime() - computedEndTime.getTime()) < 60_000;
+  const durationUnchanged = !!existingBooking
+    && Math.abs((existingBooking.endTime.getTime() - existingBooking.startTime.getTime()) - (computedEndTime.getTime() - computedStartTime.getTime())) < 60_000;
 
   // Live conflict detection (only when a room is reserved; virtual meetings without a room never conflict)
   const conflictingBookings = !selectedRoomId ? [] : bookings.filter(b =>
@@ -125,8 +146,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   const blockedConflictIsMaintenance = hasBlockedConflict && conflictingBlockedSlots.every(bs => isMaintenanceReason(bs.reason));
   const hasOverlap = conflictingBookings.length > 0 || hasBlockedConflict;
   const isPastTime = computedStartTime.getTime() < Date.now();
-  const isOutOfOfficeHours = isOutsideOfficeHours(computedStartTime, computedEndTime, settings);
-  const isClosedDaySelected = !isNaN(computedStartTime.getTime()) && isClosedDay(computedStartTime, closedDays);
+  const isOutOfOfficeHours = isOutsideOfficeHours(computedStartTime, computedEndTime, officeSettings);
+  const isClosedDaySelected = !isNaN(computedStartTime.getTime()) && isClosedDay(computedStartTime, closedDays, tz);
 
   const [company, setCompany] = useState('');
   const [department, setDepartment] = useState('');
@@ -286,7 +307,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   useEffect(() => {
     if (isOpen && cloneFrom && !existingBooking) {
       setTitle(cloneFrom.title);
-      setDuration(Math.round((cloneFrom.endTime.getTime() - cloneFrom.startTime.getTime()) / (1000 * 60 * 30)) / 2);
+      setDuration((cloneFrom.endTime.getTime() - cloneFrom.startTime.getTime()) / 3_600_000);
       setParticipants(cloneFrom.participants);
       setCompany(cloneFrom.company);
       setDepartment(cloneFrom.department);
@@ -307,7 +328,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   useEffect(() => {
     if (existingBooking) {
       setTitle(existingBooking.title);
-      setDuration(Math.round((existingBooking.endTime.getTime() - existingBooking.startTime.getTime()) / (1000 * 60 * 30)) / 2);
+      setDuration((existingBooking.endTime.getTime() - existingBooking.startTime.getTime()) / 3_600_000);
       setParticipants(existingBooking.participants);
       setCompany(existingBooking.company);
       setDepartment(existingBooking.department);
@@ -397,8 +418,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
     if (!title.trim()) e.title = 'Title is required';
     if (!bookingDate) e.date = 'Date is required';
     if (!isEditMode && computedStartTime.getTime() < Date.now()) e.date = 'Cannot book in the past';
-    if (!duration || duration < 0.5) e.duration = 'Minimum duration is 0.5 hours';
-    if (duration > maxDuration) e.duration = `Maximum ${maxDuration} hour${maxDuration === 1 ? '' : 's'} per booking`;
+    const keepsOriginalDuration = isEditMode && durationUnchanged; // legacy durations stay editable in other fields
+    if (!duration || (duration < 0.5 && !keepsOriginalDuration)) e.duration = 'Minimum duration is 0.5 hours';
+    if (duration > maxDuration && !keepsOriginalDuration) e.duration = `Maximum ${maxDuration} hour${maxDuration === 1 ? '' : 's'} per booking`;
     if (attendeeIds.length > 0 && attendeeIds.length + 1 > participants) e.participants = 'Participants must include the organiser and all members';
     if (!company.trim()) e.company = 'Company is required';
     if (!department.trim()) e.department = 'Department is required';
@@ -413,16 +435,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
     }
     // Enforce maxAdvanceBookingDays
     if (settings.maxAdvanceBookingDays > 0) {
-      const maxDate = new Date();
-      maxDate.setDate(maxDate.getDate() + settings.maxAdvanceBookingDays);
-      maxDate.setHours(23, 59, 59, 999);
+      const lastDay = partsInZone(new Date(Date.now() + settings.maxAdvanceBookingDays * 86_400_000), tz).dateStr;
+      const maxDate = zonedToInstant(lastDay, 23, 59, tz);
       if (computedStartTime.getTime() > maxDate.getTime()) {
         e.date = `Cannot book more than ${settings.maxAdvanceBookingDays} days in advance`;
       }
     }
     // Enforce working days (only when allowWeekendBookings is off; the API also rejects closed days)
     if (isClosedDaySelected) {
-      e.date = `The office is closed on ${format(computedStartTime, 'EEEE')}. Please pick a working day.`;
+      e.date = `The office is closed on ${format(wall(computedStartTime), 'EEEE')}. Please pick a working day.`;
     }
     // Enforce maintenanceMode
     if (settings.maintenanceMode) {
@@ -494,7 +515,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
       chairPerson: chairPerson.trim(),
       agenda: agenda.trim() || undefined,
       startTime: computedStartTime,
-      endTime: addHours(computedStartTime, duration),
+      endTime: computedEndTime,
       participants,
       notifyEmails,
       itRequirements: {
@@ -545,22 +566,42 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
 
     try {
     if (isEditMode && existingBooking) {
-      // Process attachment changes BEFORE calling editBooking so the confirmation
-      // email fires with the final set of attachments already in the database.
+      // The API ignores serviceRequests on edit, and unchanged times must not count as a reschedule
+      const editPayload: Partial<typeof bookingData> = { ...bookingData };
+      delete editPayload.serviceRequests;
+      if (timesUnchanged) { delete editPayload.startTime; delete editPayload.endTime; }
+      const saved = await editBooking(existingBooking.id, editPayload as Parameters<typeof editBooking>[1]);
+      if (!saved) {
+        setSubmitError('Could not save the booking. See the notification for details.');
+        return;
+      }
+      // Attachment changes run after the booking itself is saved; report each failure instead of hiding it
       for (const attachId of attachmentsToDelete) {
-        await attachmentsApi.delete(existingBooking.id, attachId).catch(e => console.error('[ATTACHMENT DELETE]', e));
+        try { await attachmentsApi.delete(existingBooking.id, attachId); }
+        catch (err: any) { addNotification('warning', `Booking saved, but removing an attachment failed: ${err?.message || 'unknown error'}`); }
       }
       if (pendingFiles.length > 0) {
-        await attachmentsApi.upload(existingBooking.id, pendingFiles).catch(e => console.error('[ATTACHMENT UPLOAD]', e));
+        try { await attachmentsApi.upload(existingBooking.id, pendingFiles); }
+        catch (err: any) { addNotification('warning', `Booking saved, but uploading attachments failed: ${err?.message || 'unknown error'}`); }
       }
-      await editBooking(existingBooking.id, bookingData);
+      if (attachmentsToDelete.length > 0 || pendingFiles.length > 0) {
+        await refreshBooking(existingBooking.id);
+      }
     } else if (recurrenceEnabled && recurrenceEndDate) {
       // Recurring: create multiple bookings with a shared recurrenceId
       const rule: RecurrenceRule = {
         frequency: recurrenceFrequency,
-        endDate: new Date(recurrenceEndDate + 'T23:59:59'),
+        endDate: zonedToInstant(recurrenceEndDate, 23, 59, tz),
       };
-      const { created, skipped, capped } = await addRecurringBookings(bookingData, rule, bookForUserId || undefined);
+      const { created, skipped, capped, createdIds } = await addRecurringBookings(bookingData, rule, bookForUserId || undefined);
+      if (pendingFiles.length > 0 && createdIds.length > 0) {
+        const failed: string[] = [];
+        for (const id of createdIds) {
+          try { await attachmentsApi.upload(id, pendingFiles); } catch { failed.push(id); }
+        }
+        if (failed.length > 0) addNotification('warning', `Attachments could not be uploaded to ${failed.length} of ${createdIds.length} recurring bookings.`);
+        await Promise.all(createdIds.filter(id => !failed.includes(id)).map(id => refreshBooking(id)));
+      }
       const capNote = capped ? ` Only the first ${MAX_RECURRING_INSTANCES} occurrences were considered.` : '';
       if (created === 0) {
         const detail = skipped.slice(0, 5).map(s => `${format(s.date, 'MMM d')} (${s.reason})`).join('; ');
@@ -694,7 +735,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                 </div>
                 <div className="flex-1">
                   <p className="text-xs text-indigo-500 font-medium">Booking Time</p>
-                  <p className="text-sm font-bold text-indigo-900">{format(computedStartTime, 'EEE, MMM d')} &bull; {format(computedStartTime, 'h:mm a')} – {format(computedEndTime, 'h:mm a')} <span className="font-normal text-indigo-500">({duration}h)</span></p>
+                  <p className="text-sm font-bold text-indigo-900">{format(wall(computedStartTime), 'EEE, MMM d')} &bull; {format(wall(computedStartTime), 'h:mm a')} – {format(wall(computedEndTime), 'h:mm a')} <span className="font-normal text-indigo-500">({duration}h)</span></p>
                 </div>
               </div>
 
@@ -849,7 +890,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                       hasError={!!errors.date || isClosedDaySelected}
                       closedDays={closedDays}
                     />
-                    {isClosedDaySelected && !errors.date && <p className="text-[10px] text-red-500 mt-0.5">Office closed on {format(computedStartTime, 'EEEE')}.</p>}
+                    {isClosedDaySelected && !errors.date && <p className="text-[10px] text-red-500 mt-0.5">Office closed on {format(wall(computedStartTime), 'EEEE')}.</p>}
                     {errors.date && <p className="text-[10px] text-red-500 mt-0.5">{errors.date}</p>}
                   </div>
                   <div>
@@ -1469,7 +1510,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
             </div>
 
             {/* Administration Services — collapsible (hidden without a room: nothing to serve) */}
-            {selectedRoom && <div className="border border-slate-200 dark:border-slate-600 rounded-xl overflow-hidden">
+            {selectedRoom && isEditMode && (
+              <p className="text-xs text-slate-500 flex items-center gap-1.5"><Coffee size={13} className="text-amber-500" />Services can&apos;t be changed after booking; create a new booking or contact admin services.</p>
+            )}
+            {selectedRoom && !isEditMode && <div className="border border-slate-200 dark:border-slate-600 rounded-xl overflow-hidden">
               <button type="button"
                 onClick={() => setServicesSectionOpen(!servicesSectionOpen)}
                 className="w-full px-4 py-3 flex items-center justify-between bg-slate-50 dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors"
@@ -1545,8 +1589,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                               const timeItems = svc.items.filter(i => i === 'Tea/Coffee' || i === 'Food/Meal');
                               if (timeItems.length === 0) return null;
                               const pad = (n: number) => String(n).padStart(2, '0');
-                              const minTime = `${pad(computedStartTime.getHours())}:${pad(computedStartTime.getMinutes())}`;
-                              const maxTime = `${pad(computedEndTime.getHours())}:${pad(computedEndTime.getMinutes())}`;
+                              const minTime = `${pad(partsInZone(computedStartTime, tz).hour)}:${pad(partsInZone(computedStartTime, tz).minute)}`;
+                              const maxTime = `${pad(partsInZone(computedEndTime, tz).hour)}:${pad(partsInZone(computedEndTime, tz).minute)}`;
                               return (
                                 <div className="space-y-2">
                                   <label className="block text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
@@ -1687,7 +1731,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                     {recurrenceEndDate && (
                       <p className="text-xs text-indigo-600 bg-indigo-50 rounded-lg px-3 py-2">
                         Repeats <span className="font-semibold">{recurrenceFrequency}</span> from{' '}
-                        <span className="font-semibold">{format(computedStartTime, 'MMM d')}</span> until{' '}
+                        <span className="font-semibold">{format(wall(computedStartTime), 'MMM d')}</span> until{' '}
                         <span className="font-semibold">{format(new Date(recurrenceEndDate + 'T00:00:00'), 'MMM d, yyyy')}</span>
                       </p>
                     )}
