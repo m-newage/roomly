@@ -1,8 +1,8 @@
-# Nightly Postgres backup -> MinIO (S3 API), same strategy as RegClaw's pg-backup: stream
+# Nightly Postgres backup -> Silo (S3 API), same strategy as RegClaw's pg-backup: stream
 # pg_dump | gzip | aws s3 cp with no local temp file, then verify the object.
-# By default MinIO runs in this cluster on the same box, so this protects against data
+# By default Silo runs in this cluster on the same box, so this protects against data
 # corruption and mistakes but NOT against losing the box. Point S3_ENDPOINT (overlay) at a
-# MinIO on another machine for a real off-box copy. Retention: minio-init sets a lifecycle rule. Restore rehearsal: ../../scripts/restore-rehearsal.sh (run it monthly).
+# S3 store on another machine for a real off-box copy. Retention: this job ensures the bucket and a 35-day lifecycle rule exist. Restore rehearsal: ../../scripts/restore-rehearsal.sh (run it monthly).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -38,6 +38,12 @@ spec:
                     [ "$i" -eq 60 ] && { echo "FATAL: database never became ready" >&2; exit 1; }
                     sleep 5
                   done
+                  A="aws --endpoint-url $S3_ENDPOINT"
+                  # Idempotent bucket + retention setup (no separate init Job to keep in sync).
+                  $A s3api head-bucket --bucket "$S3_BACKUP_BUCKET" 2>/dev/null \
+                    || $A s3api create-bucket --bucket "$S3_BACKUP_BUCKET"
+                  $A s3api put-bucket-lifecycle-configuration --bucket "$S3_BACKUP_BUCKET" \
+                    --lifecycle-configuration '{"Rules":[{"ID":"expire-pg-dumps","Status":"Enabled","Filter":{"Prefix":"backups/pg/"},"Expiration":{"Days":35}}]}'
                   TS=$(date -u +%Y%m%dT%H%M%SZ)
                   KEY="backups/pg/roomly-${TS}.sql.gz"
                   echo "==> dumping ${PGDATABASE} -> s3://${S3_BACKUP_BUCKET}/${KEY}"

@@ -1,6 +1,6 @@
 # Prerequisites (do these before `make dmz-base`)
 
-Roomly runs on its **own** DMZ box with its own k3s, Vault, Postgres and MinIO. Nothing is
+Roomly runs on its **own** DMZ box with its own k3s, Vault, Postgres and Silo (an S3-compatible store). Nothing is
 shared with RegClaw or any other app, and no cloud account is needed.
 
 ## 1. The box
@@ -9,7 +9,7 @@ shared with RegClaw or any other app, and no cloud account is needed.
 - SSH access with an alias `roomly-dmz` in your `~/.ssh/config` (see `ansible/inventory.ini`),
   and passwordless-or-prompted `sudo` for that user.
 - Outbound HTTPS to get.k3s.io, apt.releases.hashicorp.com, Docker Hub / quay.io (postgres,
-  python, the MinIO image) and the Alpine package mirror (the backup and bucket-init jobs run
+  python, the Silo image) and the Alpine package mirror (the backup job runs
   `apk add aws-cli`). If the box has no outbound internet, pre-load those images and build a
   small backup image instead.
 - Set `vault_host` in `ansible/group_vars/dmz/vars.yml` to the box's LAN IP.
@@ -33,7 +33,7 @@ shared with RegClaw or any other app, and no cloud account is needed.
 - Vault uses the default Shamir seal (3 shares, any 2 unseal). Decide now who holds each share;
   losing two of them means losing every secret.
 
-## 5. MinIO image
+## 5. S3 store image
 MinIO Inc. no longer publishes community images. The overlay pins Silo (`docker.io/pgsty/silo`),
 an open-source AGPLv3 fork; the box must be able to pull it (or mirror it into a registry you
 control). Alternative: AIStor Free (single-node, licensed software; needs a license file mounted

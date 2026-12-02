@@ -44,17 +44,16 @@ spec:
       ports:
         - { protocol: TCP, port: 3000 }
 ---
-# MinIO (backup target) accepts S3 traffic only from the backup job and the bucket-init job.
+# Silo (S3 backup target) accepts traffic only from the backup job.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: minio-allow-backup
+  name: silo-allow-backup
 spec:
-  podSelector: { matchLabels: { app: minio } }
+  podSelector: { matchLabels: { app: silo } }
   policyTypes: ["Ingress"]
   ingress:
     - from:
         - podSelector: { matchLabels: { app: pg-backup } }
-        - podSelector: { matchLabels: { app: minio-init } }
       ports:
         - { protocol: TCP, port: 9000 }

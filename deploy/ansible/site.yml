@@ -1,5 +1,5 @@
 # One-time DMZ bring-up for Roomly staging: k3s, Vault (Shamir seal), Vault k8s auth + app
-# secrets, Vault Secrets Operator, wildcard TLS, and the app + MinIO. No cloud service is used.
+# secrets, Vault Secrets Operator, wildcard TLS, and the app + Silo (S3 store). No cloud service is used.
 # Deploys are manual for now: build images with scripts/build-load-images.sh, then
 # `make dmz-app` applies the staging overlay. (Argo CD / ECR can be added later.)
 #
@@ -368,11 +368,11 @@
       loop: [api, web]
       changed_when: false
 
-    - name: Wait for MinIO and the Postgres StatefulSet
+    - name: Wait for Silo and the Postgres StatefulSet
       tags: [never, app]
       ansible.builtin.command: >
         kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} rollout status statefulset/{{ item }} --timeout=300s
-      loop: [db, minio]
+      loop: [db, silo]
       changed_when: false
 
     # ── Ad-hoc: restart after a Vault secret rotation ────────────────────────

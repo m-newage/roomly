@@ -13,7 +13,7 @@ your workstation                              DMZ box (k3s)
                                                 Traefik (TLS, wildcard cert)
 Browser ─► Traefik ─► web:3000 ─/api─► api:8000 ─► db:5432 (Postgres 16, PVC)
                                          └ uploads PVC
-                      pg-backup CronJob 02:00 ─► MinIO (S3 API, PVC) bucket roomly-backups
+                      pg-backup CronJob 02:00 ─► Silo (S3 API, PVC) bucket roomly-backups
 Secrets: Vault (on-host, Shamir seal) ─► Vault Secrets Operator ─► k8s Secret roomly-app
 ```
 
@@ -22,7 +22,7 @@ Secrets: Vault (on-host, Shamir seal) ─► Vault Secrets Operator ─► k8s S
 | --- | --- |
 | `ansible/` | `site.yml` (k3s, Vault, VSO, TLS, app deploy), `vault_init.yml`, `unseal.yml` |
 | `vault/`, `vso/` | Vault install/config/policy/secret loading; VSO connection, auth, secret sync |
-| `k8s/base/` | db, api, web, MinIO (+ bucket-init Job), NetworkPolicies, backup CronJob, storage |
+| `k8s/base/` | db, api, web, Silo (S3 store), NetworkPolicies, backup CronJob, storage |
 | `k8s/overlays/staging/` | Ingress, hostname config, image names/tags, Traefik config |
 | `scripts/` | `build-load-images.sh`, `check-host.sh`, `restore-rehearsal.sh` |
 | `../.github/workflows/validate.yml` | Renders manifests, checks Ansible/shell, scans for secrets |
@@ -35,7 +35,7 @@ make dmz-base         # k3s + Vault
 make dmz-vault-init   # one-time; store the 3 unseal shares + root token OFF the box
 make dmz-secrets      # Vault auth + secrets, VSO, TLS secret
 make images           # build api+web here, import into k3s on the box
-make dmz-app          # apply the overlay, wait for db/minio/api/web
+make dmz-app          # apply the overlay, wait for db/silo/api/web
 ```
 Don't run bare `ansible-playbook site.yml` on a fresh box; always pass tags.
 
@@ -45,16 +45,16 @@ Don't run bare `ansible-playbook site.yml` on a fresh box; always pass tags.
 - **After a reboot**: Vault starts sealed. `make dmz-unseal` (two of three shares), then
   `make dmz-restart` so the pods pick up secrets again.
 - **Rotate a secret**: edit `vault.yml`, `make dmz-secrets`, `make dmz-restart`.
-- **Backups**: `pg-backup` runs 02:00 daily into MinIO (`backups/pg/`, 35-day retention rule).
+- **Backups**: `pg-backup` runs 02:00 daily into Silo (`backups/pg/`, 35-day retention rule, set by the job).
   Rehearse a restore monthly: `make restore-rehearsal` on the box.
-- **MinIO console**: not exposed. `kubectl -n roomly port-forward svc/minio 9001:9001`.
+- **Silo console**: not exposed. `kubectl -n roomly port-forward svc/silo 9001:9001`.
 
 ## Known limits
-- **Backups are on the same box by default.** MinIO runs in-cluster, so a lost disk loses the data
-  and the backups together. For a real off-box copy, run MinIO on another machine and set
-  `S3_ENDPOINT` in `k8s/base/kustomization.yaml` (and drop the in-cluster `minio.yaml`), or copy the
-  MinIO volume off-box regularly.
-- **MinIO image**: MinIO Inc. archived the community edition (April 2026) and its free tier,
+- **Backups are on the same box by default.** Silo runs in-cluster, so a lost disk loses the data
+  and the backups together. For a real off-box copy, run an S3 store on another machine and set
+  `S3_ENDPOINT` in `k8s/base/kustomization.yaml` (and drop the in-cluster `silo.yaml`), or copy the
+  Silo volume off-box regularly.
+- **S3 store image**: MinIO Inc. archived the community edition (April 2026) and its free tier,
   AIStor Free, is licensed software, not open source. The overlay uses **Silo**
   (`docker.io/pgsty/silo`, Pigsty's AGPLv3 fork) pinned to `RELEASE.2026-10-26T00-00-00Z`. It is a
   small third-party project: watch its releases, and re-test the backup and restore rehearsal after
