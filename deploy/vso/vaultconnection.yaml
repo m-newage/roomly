@@ -1,0 +1,14 @@
+# How VSO reaches the on-host Vault. Replace DMZ_HOST with the box's IP/DNS (the same
+# value used in vault-config.hcl's api_addr). The CA is the Vault self-signed cert —
+# load it first as a Secret keyed `ca.crt`:
+#   kubectl -n roomly create secret generic vault-ca --from-file=ca.crt=/opt/vault/tls/vault.crt
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultConnection
+metadata:
+  name: vault
+  namespace: roomly
+spec:
+  address: https://DMZ_HOST:8200
+  tlsServerName: DMZ_HOST
+  caCertSecretRef: vault-ca
+  skipTLSVerify: false

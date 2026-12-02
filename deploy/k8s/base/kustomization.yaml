@@ -1,0 +1,42 @@
+# Roomly staging on the DMZ k3s box — base manifests. Apply via the staging overlay
+# (the overlay adds the Ingress, host-specific config, image locations and tags).
+# The `roomly-app` Secret is NOT defined here: Vault Secrets
+# Operator creates them (../../vso/).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: roomly
+
+resources:
+  - namespace.yaml
+  - storageclass.yaml
+  - uploads-pvc.yaml
+  - db.yaml
+  - api.yaml
+  - web.yaml
+  - security-headers.yaml
+  - network-policy.yaml
+  - minio.yaml
+  - backup-cronjob.yaml
+
+# Non-secret API config. Secrets (DATABASE_URL, JWT_SECRET, ADMIN_PASSWORD) come from the
+# roomly-app Secret that Vault Secrets Operator syncs. Host-specific values are placeholders
+# here and overridden (behavior: merge) by the overlay's configMapGenerator.
+# The hash suffix is kept on purpose: kustomize rewrites every reference, so editing a value
+# rolls the pods that use it, with no reload controller needed.
+configMapGenerator:
+  - name: roomly-api-env
+    literals:
+      - DEFAULT_TIMEZONE=Asia/Kolkata
+      - UPLOAD_DIR=/data/uploads
+      - AWS_DEFAULT_REGION=us-east-1
+      - CORS_ORIGINS=https://placeholder.invalid
+      - APP_URL=https://placeholder.invalid
+      - S3_ENDPOINT=http://minio:9000
+      - S3_BACKUP_BUCKET=roomly-backups
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/part-of: roomly
+      app.kubernetes.io/managed-by: kustomize

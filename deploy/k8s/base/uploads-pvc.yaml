@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: roomly-uploads
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: roomly-local-retain
+  resources:
+    requests:
+      storage: 5Gi

@@ -1,0 +1,12 @@
+# Copy to vault.yml, fill in, then encrypt in place:
+#   cp vault.yml.example vault.yml && ansible-vault encrypt vault.yml
+# (`make gen-secrets` prints fresh random values.)
+
+vault_db_password: "CHANGE_ME"              # openssl rand -hex 24  (alphanumeric only)
+vault_jwt_secret: "CHANGE_ME"               # openssl rand -hex 32
+vault_admin_password: "CHANGE_ME"           # initial admin login
+minio_root_user: "roomly-backup-admin"
+minio_root_password: "CHANGE_ME"            # openssl rand -hex 24
+
+# Vault auto-unseal. No AWS is used right now, so Vault is unsealed with Shamir keys
+# (see vault_init.yml and docs/PREREQUISITES.md: after a reboot, unseal manually).

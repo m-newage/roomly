@@ -1,0 +1,33 @@
+# Staging overlay: what `make dmz-app` applies (deploy/k8s/overlays/staging).
+# The public hostname appears in exactly two files here — ingress.yaml and the
+# CORS_ORIGINS/APP_URL literals below — plus `edge_hostnames` in ansible's vars.yml.
+# `make check-host` fails if they disagree.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - ingress.yaml
+  - traefik-helmchartconfig.yaml
+
+configMapGenerator:
+  - name: roomly-api-env
+    behavior: merge
+    literals:
+      - CORS_ORIGINS=https://regulatory.nuvoai.io
+      - APP_URL=https://regulatory.nuvoai.io
+
+# Images are built by hand and imported into k3s (scripts/build-load-images.sh, which rewrites
+# the two app tags below). When ECR is introduced, set `newName` to the ECR repository and
+# add an image-pull secret; nothing else here changes.
+images:
+  - name: roomly-api
+    newName: roomly-api
+    newTag: manual
+  - name: roomly-web
+    newName: roomly-web
+    newTag: manual
+  # TODO: pin to a verified tag. MinIO Inc. no longer publishes community images; see minio.yaml.
+  - name: roomly-minio
+    newName: pgsty/minio
+    newTag: latest
