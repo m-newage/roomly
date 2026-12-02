@@ -1,0 +1,71 @@
+# Silo: MinIO-compatible S3 store (env vars keep MinIO's MINIO_ROOT_* names), used for database backups. No AWS service is involved.
+# MinIO Inc. archived the community edition, so the image set in overlays/staging/kustomization.yaml
+# is Silo (pgsty/silo), a maintained open-source (AGPLv3) fork. Single drive, single node: fine
+# for backups, not for HA.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: silo
+  labels:
+    app: silo
+spec:
+  serviceName: silo
+  replicas: 1
+  selector:
+    matchLabels:
+      app: silo
+  template:
+    metadata:
+      labels:
+        app: silo
+    spec:
+      containers:
+        - name: silo
+          image: roomly-silo
+          args: ["server", "/data", "--console-address", ":9001"]
+          ports:
+            - { name: s3, containerPort: 9000 }
+            - { name: console, containerPort: 9001 }
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom: { secretKeyRef: { name: roomly-app, key: MINIO_ROOT_USER } }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: roomly-app, key: MINIO_ROOT_PASSWORD } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          readinessProbe:
+            tcpSocket: { port: 9000 }   # TCP, not the HTTP health path: the fork's path is unverified
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 9000 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: roomly-local-retain
+        resources:
+          requests:
+            storage: 20Gi
+---
+# The console (9001) is deliberately NOT exposed. Reach it with:
+#   kubectl -n roomly port-forward svc/silo 9001:9001
+apiVersion: v1
+kind: Service
+metadata:
+  name: silo
+spec:
+  selector:
+    app: silo
+  ports:
+    - { name: s3, port: 9000, targetPort: 9000 }
+    - { name: console, port: 9001, targetPort: 9001 }

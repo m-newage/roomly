@@ -8,7 +8,7 @@
 #   ./restore-rehearsal.sh --keep               # leave the scratch DB for inspection
 #
 # Runs on the DMZ box (kubectl against k3s, `aws` CLI installed). It port-forwards the in-cluster
-# MinIO to localhost for the duration; credentials come from the roomly-app Secret.
+# Silo to localhost for the duration; credentials come from the roomly-app Secret.
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-roomly}"
@@ -30,7 +30,7 @@ DB_POD="$(k get pod -l app=db -o jsonpath='{.items[0].metadata.name}')"
 BUCKET="${S3_BACKUP_BUCKET:-roomly-backups}"
 export AWS_ACCESS_KEY_ID="$(secret MINIO_ROOT_USER)" AWS_SECRET_ACCESS_KEY="$(secret MINIO_ROOT_PASSWORD)"
 export AWS_DEFAULT_REGION=us-east-1
-k port-forward svc/minio 19000:9000 >/dev/null 2>&1 &
+k port-forward svc/silo 19000:9000 >/dev/null 2>&1 &
 PF=$!
 sleep 3
 aws() { command aws --endpoint-url http://127.0.0.1:19000 "$@"; }
