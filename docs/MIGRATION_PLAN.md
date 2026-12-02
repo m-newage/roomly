@@ -152,16 +152,16 @@ Order below is the build order. "Role" is the current guard in `server/index.ts`
 | audit | `GET /audit` | **Done.** Admin-only read; rows written from the authenticated actor. |
 | seed | `POST /seed` | **Done** as `python -m app.seed [--demo]`: creates the admin (random password printed once unless `ADMIN_PASSWORD` is set) and optional demo rooms. |
 
-### Milestone 2: support queues and series
+### Milestone 2: support queues and series (done)
 | Router | Endpoints |
 |---|---|
 | bookings | `PATCH /{id}/it-status`, `PATCH /{id}/it-archive`, `PATCH /series/{recurrenceId}/cancel`, recurring creation (`recurrenceId`) |
 | service-requests | `GET /`, `PATCH /{id}/status` |
 | attachments | `POST /bookings/{id}/attachments`, `GET /attachments/{id}/download`, `DELETE /bookings/{id}/attachments/{id}` (preserve the MIME and size limits in `attachments.ts`). Store files on a Docker volume. |
-| vc-availability | `GET /` |
-| reports | Computed on the frontend today from bookings data. Decide whether to add server-side aggregation. |
+| vc-availability | **Dropped.** It served the old virtual-room model; `meetingMode` replaced it. |
+| reports | Computed on the frontend from bookings data. Server-side aggregation is not planned. |
 
-### Milestone 3: integrations and admin
+### Milestone 3: integrations and admin (email and settings done; links and LDAP are future scope)
 | Area | Notes |
 |---|---|
 | Email | Port `services/email.ts` (936 lines). Use `aiosmtplib` or `smtplib` in a background task. Reuse the HTML templates. Endpoints: `POST /bookings/{id}/send-confirmation`, `settings/smtp`. |
@@ -185,9 +185,9 @@ Secrets in settings (SMTP password, LDAP bind password, VC client secrets) are s
 ## 9. Testing
 
 - API: `pytest` + `httpx.AsyncClient` against a real Postgres (Docker or `testcontainers`). Do not use SQLite, since the overlap constraint, enums and arrays are Postgres-specific.
-- Written so far (`apps/api/tests`, 33 tests): the concurrency suite (create race, double submit, parallel rooms, concurrent reschedule, raw-SQL constraint check), all three meeting modes, platform detection, blocked slots, capacity, restricted rooms, approval state machine, book on behalf, login, role guards, deactivated user with a valid token, and the read-only database page.
+- Written so far (`apps/api/tests`, 71 tests): the concurrency suite (create race, double submit, parallel rooms, concurrent reschedule, raw-SQL constraint check), all three meeting modes, platform detection, blocked slots, capacity, restricted rooms, approval state machine, book on behalf, login, role guards, deactivated user with a valid token, the read-only database page, room requests, and `test_review_fixes.py` (redaction of meeting secrets, no reschedule of approved bookings by the requester, notify-email cap).
 - Run them with a throwaway Postgres: `docker run -d -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smartroom -e POSTGRES_PASSWORD=smartroom -e POSTGRES_DB=smartroom_test postgres:16`, then `cd apps/api && .venv/bin/pytest`. The suite rebuilds the schema through Alembic.
-- Frontend: Playwright for login, create booking, conflict message, cancel.
+- Frontend: Playwright smoke tests in `apps/web/e2e`.
 - Contract check: the Express app is the reference for response shapes. The new API keeps them except for `meetingMode`, `roomId` being null for virtual meetings, and the removal of `isVirtual` on rooms.
 
 ## 10. Deployment
@@ -195,7 +195,7 @@ Secrets in settings (SMTP password, LDAP bind password, VC client secrets) are s
 - `infra/docker-compose.yml`: `postgres`, `api` (uvicorn behind gunicorn workers), `web` (Next.js standalone output). One `.env` file. A volume for attachments.
 - Replace `web.config`, the PowerShell deploy scripts and the Windows service installer. Decide whether IIS is still a requirement. If it is, run the containers behind IIS as a reverse proxy.
 - No data migration: this is a fresh start. The API container runs `alembic upgrade head` on start; run `python -m app.seed` once to create the admin.
-- `infra/docker-compose.yml` and `infra/Dockerfile.api` exist and build. The `web` service is added with the frontend. Windows SSO and IIS-specific files are dropped.
+- `infra/docker-compose.yml` and `infra/Dockerfile.api` exist and build. The `web` service and a dev-only Mailpit exist. Windows SSO and IIS-specific files are dropped.
 
 ## 11. Open questions
 
@@ -203,14 +203,19 @@ Decided: no Windows SSO, fresh start, read-only database page, `meetingMode` ins
 
 Also decided: bookings outside 09:00–19:00 are allowed with a warning only; automatic link creation is future scope and paste-a-link is enough for every platform.
 
-Still open:
-1. Server-side reporting aggregation, or keep reports client-side?
+Reports stay client-side. Nothing is open.
+
+### Code review follow-ups (December 2026)
+Fixed: meeting passwords, links, agenda and member emails are redacted for people not in the meeting; a requester can't reschedule an approved room booking; approval re-checks maintenance mode, portal rules and capacity; `send-confirmation` only for PENDING/CONFIRMED; `notifyEmails` capped at 20; login runs bcrypt for unknown accounts; the SMTP test never sends the saved password to a changed host; a 401 logs the UI out and clears cached data; the members picker follows the backend rule; no silent room auto-pick; reject reasons survive an API error; requesters don't see approve buttons on their own request.
+
+Open: ESLint config for the web app; route-level role guards; dialog accessibility; recurring-booking limits and skipped-date reporting; unused-symbol cleanup in the web app; `X-Forwarded-For` trust and per-worker state in the login throttle; a separate SMTP encryption key; audit gaps (it-archive, series cancel, failed logins); attachment content sniffing; trimming the public status page; hardening of the `deploy/` k3s manifests (Silo root credentials shared with the API, plaintext same-node backups, unhardened db and backup pods).
 
 ## 12. Suggested sequence
 
 1. ~~`infra` + `apps/api` skeleton + Alembic baseline.~~ Done.
 2. ~~Auth, users and reference data.~~ Done.
 3. ~~Bookings, blocked slots, audit, concurrency test.~~ Done (milestone 1 backend).
-4. Scaffold `apps/web`, then port the layout, login, dashboard, calendar and booking flow against the new API.
-5. Milestones 2 and 3.
-6. Move the old code to `legacy/`, update README and DEPLOYMENT.
+4. ~~Scaffold `apps/web`, then port the layout, login, dashboard, calendar and booking flow.~~ Done.
+5. ~~Milestones 2 and 3 (automatic links and LDAP are future scope).~~ Done.
+6. ~~Move the old code to `legacy/`, update README.~~ Done.
+7. Work through the review follow-ups above, push the branch and open a PR.
