@@ -482,8 +482,10 @@ class ArchiveIn(CamelModel):
 @router.patch("/{booking_id}/it-status", dependencies=[IT_STAFF])
 async def set_it_status(booking_id: str, body: ITStatusIn, actor: CurrentUser, request: Request, session: Session, bg: BackgroundTasks):
     booking = await _load(session, booking_id, lock=True)
-    if booking.status is BookingStatus.CANCELLED:
-        raise rules.conflict("This booking is cancelled.")
+    if booking.status in (BookingStatus.CANCELLED, BookingStatus.REJECTED):
+        raise rules.conflict(f"This booking is {booking.status.value.lower()}.")
+    if booking.status is BookingStatus.REQUESTED:
+        raise rules.conflict("This is an unapproved room request. IT work starts once it is approved.")
     booking.it_status = ITStatus(body.status)
     if body.generated_link and body.generated_link != booking.generated_link:
         booking.generated_link = body.generated_link
