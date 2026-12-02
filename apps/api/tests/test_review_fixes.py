@@ -56,3 +56,16 @@ async def test_public_status_page_hides_internals(client):
     s = (await client.get("/api/status")).json()
     assert s["status"] in ("ok", "degraded") and "endpoints" not in s and "pid" not in s
     assert (await client.get("/")).status_code == 200
+
+
+async def test_spoofed_forwarded_for_prefix_does_not_reset_the_login_throttle(client, monkeypatch):
+    from app.core.config import settings
+    from app.routers import auth
+    monkeypatch.setattr(settings, "login_rate_limit", 5)
+    auth._attempts.clear()
+    codes = []
+    for i in range(14):
+        r = await client.post("/api/auth/login", json={"domainId": "nobody", "password": "x"},
+                              headers={"X-Forwarded-For": f"10.9.9.{i}, 203.0.113.7"})
+        codes.append(r.status_code)
+    assert 429 in codes  # the real client (rightmost entry) is the same every time

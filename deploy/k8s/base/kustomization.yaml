@@ -28,6 +28,7 @@ configMapGenerator:
   - name: roomly-api-env
     literals:
       - DEFAULT_TIMEZONE=Asia/Kolkata
+      - TRUSTED_PROXY_HOPS=2
       - UPLOAD_DIR=/data/uploads
       - AWS_DEFAULT_REGION=us-east-1
       - CORS_ORIGINS=https://placeholder.invalid

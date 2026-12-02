@@ -114,7 +114,7 @@
 .dark .text-indigo-900 { color: #a5b4fc; }   /* indigo-300 */
 
 /* Coloured text on tinted bg chips / badges — must flip to light tones */
-.dark .text-indigo-600 { color: #818cf8; }   /* indigo-400 */
+.dark .text-indigo-500, .dark .text-indigo-600 { color: #a5b4fc; }
 .dark .text-indigo-700 { color: #a5b4fc; }   /* indigo-300 */
 .dark .text-purple-600 { color: #c084fc; }   /* purple-400 */
 .dark .text-purple-700 { color: #d8b4fe; }   /* purple-300 */
@@ -129,7 +129,7 @@
 .dark .text-blue-600   { color: #60a5fa; }   /* blue-400   */
 .dark .text-blue-700   { color: #93c5fd; }   /* blue-300   */
 .dark .text-blue-800   { color: #bfdbfe; }   /* blue-200   */
-.dark .text-red-600    { color: #f87171; }   /* red-400    */
+.dark .text-red-500, .dark .text-red-600 { color: #fca5a5; }   /* red-400    */
 .dark .text-red-700    { color: #fca5a5; }   /* red-300    */
 .dark .text-red-800    { color: #fecaca; }
 .dark .text-indigo-800 { color: #c7d2fe; }

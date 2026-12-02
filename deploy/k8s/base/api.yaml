@@ -38,7 +38,11 @@ spec:
           command: ["sh", "-c", "alembic upgrade head"]
           envFrom:
             - configMapRef: { name: roomly-api-env }
-            - secretRef: { name: roomly-app }
+          env:
+            # Only the keys the API needs. The roomly-app Secret also holds POSTGRES_PASSWORD and the
+            # Silo root credentials, which a compromised API process must not be able to read.
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: roomly-app, key: DATABASE_URL } } }
+            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: roomly-app, key: JWT_SECRET } } }
       containers:
         - name: api
           image: roomly-api
@@ -47,7 +51,11 @@ spec:
             - { name: http, containerPort: 8000 }
           envFrom:
             - configMapRef: { name: roomly-api-env }
-            - secretRef: { name: roomly-app }
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: roomly-app, key: DATABASE_URL } } }
+            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: roomly-app, key: JWT_SECRET } } }
+            - { name: ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: roomly-app, key: ADMIN_PASSWORD, optional: true } } }
+            - { name: SMTP_ENCRYPTION_KEY, valueFrom: { secretKeyRef: { name: roomly-app, key: SMTP_ENCRYPTION_KEY, optional: true } } }
           volumeMounts:
             - { name: uploads, mountPath: /data/uploads }
           securityContext:

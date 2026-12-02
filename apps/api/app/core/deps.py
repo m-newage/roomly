@@ -4,6 +4,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.security import decode_token
 from app.db.session import get_session
 from app.models import User, UserRole
@@ -39,9 +40,12 @@ def require_roles(*roles: UserRole):
 
 
 def client_ip(request: Request) -> str | None:
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    # Proxies append to X-Forwarded-For, so the real client is `trusted_proxy_hops` entries from the right.
+    # Entries a client puts at the front of the header are never used.
+    fwd = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+    hops = settings.trusted_proxy_hops
+    if fwd and hops > 0:
+        return fwd[-hops] if len(fwd) >= hops else fwd[0]
     return request.client.host if request.client else None
 
 
