@@ -66,6 +66,20 @@ async def update_room(room_id: str, body: RoomIn, actor: CurrentUser, request: R
     room = await session.get(Room, room_id)
     if not room:
         raise HTTPException(404, "Room not found")
+    if body.capacity < room.capacity:
+        from datetime import datetime, timezone
+
+        from sqlalchemy import func, select
+
+        from app.models import Booking
+        from app.models.enums import BookingStatus
+
+        biggest = (await session.execute(
+            select(func.max(Booking.participants)).where(
+                Booking.room_id == room.id, Booking.end_time > datetime.now(timezone.utc),
+                Booking.status.in_((BookingStatus.REQUESTED, BookingStatus.PENDING, BookingStatus.CONFIRMED))))).scalar()
+        if biggest and biggest > body.capacity:
+            raise HTTPException(409, f"An upcoming booking or request needs {biggest} seats. Move it before lowering the capacity.")
     _apply(room, body)
     audit(session, actor, "ROOM_UPDATED", f'Updated room "{room.name}"', client_ip(request))
     await session.commit()

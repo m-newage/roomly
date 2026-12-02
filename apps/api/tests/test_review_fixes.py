@@ -69,3 +69,22 @@ async def test_spoofed_forwarded_for_prefix_does_not_reset_the_login_throttle(cl
                               headers={"X-Forwarded-For": f"10.9.9.{i}, 203.0.113.7"})
         codes.append(r.status_code)
     assert 429 in codes  # the real client (rightmost entry) is the same every time
+
+
+async def test_team_lead_does_not_see_other_peoples_meeting_secrets(client):
+    room = await make_room()
+    _, owner = await make_user(UserRole.TEAM_LEAD)
+    _, other_lead = await make_user(UserRole.TEAM_LEAD)
+    body = booking_body(room.id, *slot(48), itRequirements={"meetingPassword": "hunter2"})
+    b = (await client.post("/api/bookings", json=body, headers=owner)).json()
+    seen = (await client.get(f"/api/bookings/{b['id']}", headers=other_lead)).json()
+    assert seen["itRequirements"]["meetingPassword"] is None
+
+
+async def test_cannot_lower_room_capacity_below_an_upcoming_booking(client):
+    room = await make_room()
+    _, owner = await make_user(UserRole.TEAM_LEAD)
+    _, admin = await make_user(UserRole.ADMIN)
+    await client.post("/api/bookings", json=booking_body(room.id, *slot(48), participants=8), headers=owner)
+    r = await client.put(f"/api/rooms/{room.id}", json={"name": room.name, "type": "Conference", "block": room.block, "capacity": 4}, headers=admin)
+    assert r.status_code == 409
