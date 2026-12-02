@@ -255,8 +255,14 @@ async def update_user_email(user_id: str, body: EmailPatch, actor: CurrentUser, 
     user = await session.get(User, user_id)
     if not user:
         raise HTTPException(404, "User not found")
+    if actor.role != UserRole.ADMIN:
+        # Password reset links go to the stored address, so changing it is a way to take over the account.
+        # Staff may only fill in a missing address (booking on behalf of someone), never replace one.
+        if user.email or user.role in (UserRole.ADMIN, UserRole.IT, UserRole.RECEPTION, UserRole.ADMINISTRATION):
+            raise HTTPException(403, "Only an administrator can change an existing e-mail address")
+    old = user.email
     user.email = body.email
-    audit(session, actor, "USER_UPDATED", f'Email updated for "{user.name}"', client_ip(request))
+    audit(session, actor, "USER_UPDATED", f'Email updated for "{user.name}" ({old or "none"} -> {body.email})', client_ip(request))
     await session.commit()
     return user_out(user)
 
