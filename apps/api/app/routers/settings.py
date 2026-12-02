@@ -1,0 +1,93 @@
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy import text
+
+from app.core.config import settings as cfg
+from app.core.deps import ADMIN, CurrentUser, Session, client_ip
+from app.services.audit import audit
+from app.services import email as mail
+from app.services.settings import get_portal, get_setting, set_setting
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+@router.get("/portal")
+async def read_portal(_: CurrentUser, session: Session):
+    return await get_portal(session)
+
+
+@router.put("/portal", dependencies=[ADMIN])
+async def write_portal(body: dict, actor: CurrentUser, request: Request, session: Session):
+    from app.services.settings import PORTAL_DEFAULTS
+
+    clean = {k: body[k] for k in PORTAL_DEFAULTS if k in body}
+    await set_setting(session, "portal", clean)
+    audit(session, actor, "SETTINGS_UPDATED", "Portal settings updated", client_ip(request))
+    await session.commit()
+    return {**PORTAL_DEFAULTS, **clean}
+
+
+@router.get("/database", dependencies=[ADMIN])
+async def database_info(session: Session):
+    """Read-only connection details for the admin page. The password is never returned."""
+    url = urlparse(cfg.database_url.replace("postgresql+psycopg", "postgresql"))
+    version = (await session.execute(text("SHOW server_version"))).scalar_one()
+    revision = (await session.execute(text("SELECT version_num FROM alembic_version"))).scalar_one_or_none()
+    return {
+        "host": url.hostname, "port": url.port or 5432, "database": url.path.lstrip("/"),
+        "user": url.username, "serverVersion": version, "schemaRevision": revision, "readOnly": True,
+    }
+
+
+SMTP_FIELDS = ("enabled", "host", "port", "useTls", "username", "fromAddress", "fromName", "replyToAddress",
+               "sendBookingConfirmation", "sendCancellationNotice", "sendITTaskNotification", "sendDailyDigest", "ccReception")
+SMTP_DEFAULTS = {"enabled": False, "host": "", "port": 587, "useTls": True, "username": "", "fromAddress": "",
+                 "fromName": "ConferenceHub", "replyToAddress": "", "sendBookingConfirmation": True,
+                 "sendCancellationNotice": True, "sendITTaskNotification": True, "sendDailyDigest": False, "ccReception": True}
+
+
+def _smtp_public(cfg: dict | None) -> dict:
+    cfg = cfg or {}
+    out = {k: cfg.get(k, SMTP_DEFAULTS[k]) for k in SMTP_FIELDS}
+    out["password"] = mail.MASK if cfg.get("password") else ""
+    return out
+
+
+async def _merged_smtp(session, body: dict) -> dict:
+    old = await get_setting(session, "smtp") or {}
+    cfg = {k: body[k] for k in SMTP_FIELDS if k in body}
+    if "port" in cfg and not (isinstance(cfg["port"], int) and 0 < cfg["port"] < 65536):
+        raise HTTPException(400, "port must be 1-65535")
+    pw = body.get("password")
+    cfg["password"] = old.get("password", "") if pw in (None, mail.MASK) else (mail.encrypt(pw) if pw else "")
+    return {**old, **cfg}
+
+
+@router.get("/smtp", dependencies=[ADMIN])
+async def read_smtp(session: Session):
+    return _smtp_public(await get_setting(session, "smtp"))
+
+
+@router.put("/smtp", dependencies=[ADMIN])
+async def write_smtp(body: dict, actor: CurrentUser, request: Request, session: Session):
+    cfg = await _merged_smtp(session, body)
+    await set_setting(session, "smtp", cfg)
+    audit(session, actor, "SETTINGS_UPDATED", "SMTP settings updated", client_ip(request))
+    await session.commit()
+    return _smtp_public(cfg)
+
+
+@router.post("/smtp/test", dependencies=[ADMIN])
+async def test_smtp(body: dict, session: Session):
+    to = (body.get("recipientEmail") or "").strip()
+    if "@" not in to:
+        raise HTTPException(400, "recipientEmail is required")
+    cfg = await _merged_smtp(session, body.get("settings") or body)
+    if not cfg.get("host"):
+        raise HTTPException(400, "SMTP host is required")
+    try:
+        await mail.send_test(cfg, to)
+    except Exception as e:  # noqa: BLE001
+        return {"success": False, "message": f"Failed: {e}"}
+    return {"success": True, "message": f"Test e-mail sent to {to}"}

@@ -1,0 +1,37 @@
+# Stack: Postgres + API + web. Open http://localhost:3000 (the web container proxies /api to the API).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: smartroom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
+      POSTGRES_DB: smartroom
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartroom"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: { context: .., dockerfile: infra/Dockerfile.api }
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgresql+psycopg://smartroom:${POSTGRES_PASSWORD}@db:5432/smartroom
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (32+ random chars) in infra/.env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Asia/Kolkata}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      UPLOAD_DIR: /data/uploads
+    volumes: [uploads:/data/uploads]
+    ports: ["127.0.0.1:8000:8000"]
+
+  web:
+    build: { context: .., dockerfile: infra/Dockerfile.web, args: { API_URL: "http://api:8000" } }
+    depends_on: [api]
+    ports: ["127.0.0.1:3000:3000"]
+
+volumes:
+  pgdata:
+  uploads:
