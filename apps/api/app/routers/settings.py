@@ -1,3 +1,4 @@
+import re
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request
@@ -33,19 +34,24 @@ def _validate_portal(c: dict) -> None:
         if k in c and not isinstance(c[k], bool):
             bad(f"{k} must be true or false")
     if "workingDays" in c and not (isinstance(c["workingDays"], list) and c["workingDays"]
-                                   and all(isinstance(d, int) and 1 <= d <= 7 for d in c["workingDays"])):
-        bad("workingDays must be a list of weekday numbers 1 (Monday) to 7 (Sunday)")
+                                   and all(type(d) is int and 1 <= d <= 7 for d in c["workingDays"])
+                                   and len(set(c["workingDays"])) == len(c["workingDays"])):
+        bad("workingDays must be a list of different weekday numbers 1 (Monday) to 7 (Sunday)")
     for k in ("workStart", "workEnd"):
-        if k in c and not (isinstance(c[k], str) and len(c[k]) == 5 and c[k][2] == ":" and c[k][:2].isdigit() and c[k][3:].isdigit()):
-            bad(f"{k} must look like 09:00")
+        if k in c and not (isinstance(c[k], str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", c[k])):
+            bad(f"{k} must be a time between 00:00 and 23:59, like 09:00")
+    if "workStart" in c and "workEnd" in c and c["workStart"] >= c["workEnd"]:
+        bad("workStart must be earlier than workEnd")
     if c.get("timezone"):
         try:
             ZoneInfo(c["timezone"])
         except Exception:
             bad("timezone must be a valid IANA name such as Asia/Kolkata")
-    for k in ("portalName", "maintenanceMessage"):
-        if k in c and not isinstance(c[k], str):
-            bad(f"{k} must be text")
+    for k, limit in (("portalName", 100), ("maintenanceMessage", 500)):
+        if k in c and not (isinstance(c[k], str) and len(c[k]) <= limit):
+            bad(f"{k} must be text of at most {limit} characters")
+    if "portalName" in c and not c["portalName"].strip():
+        bad("portalName cannot be empty")
 
 
 @router.put("/portal", dependencies=[ADMIN])
@@ -54,10 +60,17 @@ async def write_portal(body: dict, actor: CurrentUser, request: Request, session
 
     clean = {k: body[k] for k in PORTAL_DEFAULTS if k in body}
     _validate_portal(clean)
-    await set_setting(session, "portal", clean)
-    audit(session, actor, "SETTINGS_UPDATED", "Portal settings updated", client_ip(request))
+    # Merge into what is stored: a partial update must not reset the settings that were not sent
+    current = await get_portal(session)
+    merged = {**current, **clean}
+    if merged["workStart"] >= merged["workEnd"]:
+        raise HTTPException(400, "workStart must be earlier than workEnd")
+    changed = [f"{k}: {current.get(k)!r} -> {v!r}" for k, v in clean.items() if current.get(k) != v]
+    await set_setting(session, "portal", merged)
+    audit(session, actor, "SETTINGS_UPDATED",
+          "Portal settings updated" + (f" ({'; '.join(changed)[:900]})" if changed else " (no changes)"), client_ip(request))
     await session.commit()
-    return {**PORTAL_DEFAULTS, **clean}
+    return merged
 
 
 @router.get("/database", dependencies=[ADMIN])
