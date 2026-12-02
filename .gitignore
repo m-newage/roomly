@@ -32,3 +32,11 @@ deploy-package
 *.sw?
 
 /generated/prisma
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+.next/
