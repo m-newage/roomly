@@ -101,6 +101,8 @@ async def check_conflicts(
     excludeBookingId: str | None = None,
 ):
     """Advisory only: the create/update endpoints re-check under a lock."""
+    if startTime.tzinfo is None or endTime.tzinfo is None:
+        raise rules.bad("Times must include a UTC offset")
     conflicts = await rules.booking_conflicts(session, roomId, startTime, endTime, excludeBookingId)
     blocked = await rules.blocked_conflicts(session, roomId, startTime, endTime)
     return {
@@ -153,6 +155,10 @@ async def create_booking(body: BookingCreate, actor: CurrentUser, request: Reque
         # For a request this is a courtesy check (the slot is only really reserved on approval).
         await rules.ensure_slot_free(session, room.id, body.start_time, body.end_time)
 
+    if body.recurrence_id:
+        other = (await session.execute(select(Booking.id).where(Booking.recurrence_id == body.recurrence_id, Booking.user_id != owner.id).limit(1))).first()
+        if other:
+            raise rules.bad("That recurrence ID already belongs to another user's series.")
     online = mode is not MeetingMode.IN_PERSON
     booking = Booking(
         room_id=body.room_id, user_id=owner.id, user_name=owner.name, title=body.title,
@@ -270,7 +276,7 @@ async def update_booking(booking_id: str, body: BookingUpdate, actor: CurrentUse
     if portal.get("maintenanceMode"):
         raise HTTPException(503, portal.get("maintenanceMessage") or "Portal is under maintenance.")
     if time_changed:
-        rules.check_portal_rules(portal, new_start, new_end, creating=False)
+        rules.check_portal_rules(portal, new_start, new_end, creating=True)  # also rejects a start in the past
 
     it = body.it_requirements or ITRequirementsIn()
     vc_required = it.vc_required if "vc_required" in it.model_fields_set and it.vc_required is not None \
@@ -313,6 +319,8 @@ async def update_booking(booking_id: str, body: BookingUpdate, actor: CurrentUse
             setattr(booking, field, getattr(body, field))
     if body.notify_emails is not None:
         booking.notify_emails = list(body.notify_emails)
+    if body.attendee_ids is None and body.participants is not None and len(booking.attendee_ids or []) + 1 > participants:
+        raise rules.bad("Participants must include the organiser and all members.")
     if body.attendee_ids is not None:
         booking.attendee_ids = await rules.validate_attendees(session, actor, booking.user_id, body.attendee_ids, participants,
                                                               is_request=booking.status is BookingStatus.REQUESTED)
@@ -372,7 +380,7 @@ async def change_status(booking_id: str, body: StatusChange, actor: CurrentUser,
     tz = rules.local_tz(portal)
 
     if booking.status == target:
-        return booking_out(booking)  # idempotent
+        return booking_view(booking, actor)  # idempotent
     if booking.status in (BookingStatus.CANCELLED, BookingStatus.COMPLETED, BookingStatus.REJECTED):
         raise rules.conflict(f"A {booking.status.value.lower()} booking cannot be changed. Create a new booking instead.")
 
@@ -412,6 +420,7 @@ async def change_status(booking_id: str, body: StatusChange, actor: CurrentUser,
                 raise rules.bad("Only pending bookings can be approved.")
             if not is_approver:
                 raise HTTPException(403, "Only reception, administration or admin can approve bookings")
+            rules.check_portal_rules(portal, booking.start_time, booking.end_time, creating=True)
             action, verb = "BOOKING_APPROVED", "Approved"
         else:
             if not (is_owner or is_approver):

@@ -67,7 +67,7 @@ export const AdminWorkspace: React.FC = () => {
   };
 
   return (
-    <div className="flex min-w-0 flex-col bg-slate-50 xl:flex-row">
+    <div className="flex min-h-full min-w-0 flex-col bg-slate-50 xl:min-h-[calc(100dvh-4.75rem)] xl:flex-row">
       {/* Secondary Sidebar */}
       <div className="w-full shrink-0 border-b border-slate-200 bg-white xl:w-56 xl:border-b-0 xl:border-r">
         <div className="p-6 pb-2">

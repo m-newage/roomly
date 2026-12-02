@@ -60,8 +60,9 @@ interface AppContextType extends AppState {
   updateSmtpSettings: (updates: Partial<SmtpSettings>) => void;
 
   // User Management
-  addManagedUser: (user: Omit<ManagedUser, 'id'>) => void;
+  addManagedUser: (user: Omit<ManagedUser, 'id'> & { password?: string }) => Promise<boolean>;
   updateManagedUser: (user: ManagedUser) => void;
+  reloadManagedUsers: () => Promise<void>;
   deleteManagedUser: (id: string) => void;
 
   // Company & Department
@@ -799,16 +800,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
 
   // User Management
-  const addManagedUser = useCallback(async (userData: Omit<ManagedUser, 'id'>) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage users.'); return; }
+  const addManagedUser = useCallback(async (userData: Omit<ManagedUser, 'id'> & { password?: string }): Promise<boolean> => {
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage users.'); return false; }
     try {
       const newUser = await usersApi.create(userData) as any;
       setManagedUsers(prev => [...prev, newUser]);
-      addNotification('success', `User "${newUser.name}" created.`);
+      addNotification('success', newUser.inviteSent
+        ? `User "${newUser.name}" created. A link to set a password was e-mailed to ${newUser.email}.`
+        : newUser.isLocal ? `User "${newUser.name}" created.`
+        : `User "${newUser.name}" created without a password. Set one with the key icon, or ask them to use "Forgot password".`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to create user.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
+
+  const reloadManagedUsers = useCallback(async () => {
+    try { setManagedUsers(await usersApi.getAll() as any); } catch { /* the list keeps its previous contents */ }
+  }, []);
 
   const updateManagedUser = useCallback(async (user: ManagedUser) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage users.'); return; }
@@ -1077,6 +1087,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updateSmtpSettings,
       addManagedUser,
       updateManagedUser,
+      reloadManagedUsers,
       deleteManagedUser,
       addCompany,
       updateCompany,

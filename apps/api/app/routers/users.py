@@ -1,5 +1,7 @@
 import asyncio
+import re
 import secrets
+import string
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import Field
@@ -112,7 +114,12 @@ class BulkIn(CamelModel):
     send_invite: bool = True
 
 
-_EMAIL_RE = __import__("re").compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+def _temp_password() -> str:
+    # Letters and digits only, so it survives being pasted into a spreadsheet or chat unchanged.
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(12))
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _lookup(items) -> dict[str, str]:
@@ -150,7 +157,7 @@ async def bulk_create(body: BulkIn, actor: CurrentUser, request: Request, sessio
             problem = "Invalid e-mail address"
         elif role is None:
             problem = f"Unknown role \"{r.role}\" (use {', '.join(x.value for x in UserRole)})"
-        elif r.password is not None and r.password != "" and len(r.password) < 8:
+        elif r.password and (len(r.password) < 8 or not r.password.strip()):
             problem = "Password must be at least 8 characters"
         elif domain in existing or domain in seen:
             problem = "Domain ID already exists" if domain in existing else "Duplicate domain ID in this file"
@@ -177,7 +184,7 @@ async def bulk_create(body: BulkIn, actor: CurrentUser, request: Request, sessio
         if r.password:
             plain[i] = r.password
         elif not (smtp_on and body.send_invite):
-            temp[i] = secrets.token_urlsafe(9)
+            temp[i] = _temp_password()
     needs_hash = {**plain, **temp}
     hashes = dict(zip(needs_hash, await asyncio.gather(*(asyncio.to_thread(hash_password, p) for p in needs_hash.values()))))
 
@@ -211,8 +218,13 @@ async def update_user(user_id: str, body: UserPatch, actor: CurrentUser, request
     old_role, old_active = user.role, user.active
     if "role" in data and data["role"] != user.role:
         user.manual_role = True
-    if "domain_id" in data:
+    if data.get("domain_id") is None:
+        data.pop("domain_id", None)  # null means "unchanged"
+    else:
         data["domain_id"] = data["domain_id"].strip().lower()
+    for k in ("name", "role", "active"):
+        if k in data and data[k] is None:
+            data.pop(k)
     for k, v in data.items():
         setattr(user, k, v)
     audit(session, actor, "USER_UPDATED", f'Updated user "{user.name}" — Role: {old_role.value} -> {user.role.value}, Active: {old_active} -> {user.active}', client_ip(request))
@@ -230,6 +242,7 @@ async def reset_password(user_id: str, body: PasswordIn, actor: CurrentUser, req
     if not user:
         raise HTTPException(404, "User not found")
     user.password_hash = await asyncio.to_thread(hash_password, body.new_password)
+    await pwreset.revoke_tokens(session, user)
     audit(session, actor, "PASSWORD_CHANGED", f'Password reset for "{user.name}"', client_ip(request))
     await session.commit()
     return {"success": True}

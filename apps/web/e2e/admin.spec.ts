@@ -148,20 +148,22 @@ test.describe('signed-in admin', () => {
     await expect(main.getByRole('button', { name: /^Pending/ })).toHaveClass(/shadow-sm/);
   });
 
-  test('reports changes the date range and opens the print flow', async ({ page }) => {
+  test('reports changes the date range and downloads exports', async ({ page }) => {
     await openRoute(page, 'Reports', '/reports');
     const main = page.getByRole('main');
     await expect(main.getByRole('heading', { name: 'Reports & Analytics' })).toBeVisible();
-    await main.getByRole('button', { name: 'Quick Select' }).click();
-    await main.getByRole('button', { name: 'Last 7 Days' }).click();
+    await main.getByRole('button', { name: '7 days' }).click();
     const days = await main.locator('input[type="date"]').evaluateAll(inputs => {
       const [start, end] = inputs as HTMLInputElement[];
       return (Date.parse(end.value) - Date.parse(start.value)) / 86_400_000;
     });
     expect(days).toBe(6);
-    await page.evaluate(() => { window.print = () => document.body.setAttribute('data-print-called', 'true'); });
-    await main.getByRole('button', { name: 'Export PDF' }).click();
-    await expect(page.locator('body')).toHaveAttribute('data-print-called', 'true');
+    for (const [item, ext] of [['Summary report', /\.pdf$/], ['Full workbook (.xlsx)', /\.xlsx$/], ['Booking records', /\.csv$/]] as const) {
+      await main.getByRole('button', { name: /^Export/ }).click();
+      const group = item === 'Booking records' ? main.getByRole('menuitem', { name: /^Booking records/ }).last() : main.getByRole('menuitem', { name: new RegExp(`^${item.replace(/[()]/g, '\\$&')}`) });
+      const [download] = await Promise.all([page.waitForEvent('download'), group.click()]);
+      expect(download.suggestedFilename()).toMatch(ext);
+    }
   });
 
   test('admin workspace opens each section and the room form', async ({ page }) => {

@@ -22,6 +22,11 @@
 .ldap span { margin-left: 8px; padding: 4px 7px; border-radius: 5px; background: var(--login-badge); color: var(--login-accent); font-size: 9px; letter-spacing: .04em; }
 .error { display: flex; align-items: center; gap: 9px; margin-bottom: 20px; padding: 12px; border: 1px solid var(--login-error-border); border-radius: 9px; background: var(--login-error-bg); color: var(--login-error-text); font-size: 13px; }
 .error svg { flex-shrink: 0; }
+.notice { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 20px; padding: 12px; border: 1px solid var(--login-border); border-radius: 9px; background: var(--login-badge); color: var(--login-text); font-size: 13px; line-height: 1.5; }
+.notice svg { flex-shrink: 0; margin-top: 1px; color: var(--login-accent); }
+.linkBtn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 14px; padding: 8px; border: 0; background: none; color: var(--login-accent); font-size: 13px; font-weight: 700; cursor: pointer; }
+.linkBtn:hover { text-decoration: underline; }
+.linkBtn:focus-visible { outline: 3px solid #aa99ff; outline-offset: 2px; border-radius: 6px; }
 .help { margin-top: 30px; text-align: center; color: var(--login-muted); font-size: 12px; line-height: 1.5; }
 .help strong { color: var(--login-accent); font-weight: 700; }
 .footer { display: flex; justify-content: space-between; gap: 15px; color: var(--login-muted); font-size: 10px; }

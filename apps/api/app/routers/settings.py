@@ -17,11 +17,43 @@ async def read_portal(_: CurrentUser, session: Session):
     return await get_portal(session)
 
 
+def _validate_portal(c: dict) -> None:
+    from zoneinfo import ZoneInfo
+
+    def bad(msg: str):
+        raise HTTPException(400, msg)
+
+    for k in ("maxBookingDuration",):
+        if k in c and not (isinstance(c[k], (int, float)) and not isinstance(c[k], bool) and 0 < c[k] <= 24):
+            bad(f"{k} must be a number of hours between 0 and 24")
+    for k in ("maxAdvanceBookingDays", "requireApprovalAboveCapacity"):
+        if k in c and not (isinstance(c[k], int) and not isinstance(c[k], bool) and 0 <= c[k] <= 3650):
+            bad(f"{k} must be a whole number of 0 or more")
+    for k in ("autoApproveBookings", "allowWeekendBookings", "maintenanceMode", "emailNotifications", "itAutoAssign"):
+        if k in c and not isinstance(c[k], bool):
+            bad(f"{k} must be true or false")
+    if "workingDays" in c and not (isinstance(c["workingDays"], list) and c["workingDays"]
+                                   and all(isinstance(d, int) and 1 <= d <= 7 for d in c["workingDays"])):
+        bad("workingDays must be a list of weekday numbers 1 (Monday) to 7 (Sunday)")
+    for k in ("workStart", "workEnd"):
+        if k in c and not (isinstance(c[k], str) and len(c[k]) == 5 and c[k][2] == ":" and c[k][:2].isdigit() and c[k][3:].isdigit()):
+            bad(f"{k} must look like 09:00")
+    if c.get("timezone"):
+        try:
+            ZoneInfo(c["timezone"])
+        except Exception:
+            bad("timezone must be a valid IANA name such as Asia/Kolkata")
+    for k in ("portalName", "maintenanceMessage"):
+        if k in c and not isinstance(c[k], str):
+            bad(f"{k} must be text")
+
+
 @router.put("/portal", dependencies=[ADMIN])
 async def write_portal(body: dict, actor: CurrentUser, request: Request, session: Session):
     from app.services.settings import PORTAL_DEFAULTS
 
     clean = {k: body[k] for k in PORTAL_DEFAULTS if k in body}
+    _validate_portal(clean)
     await set_setting(session, "portal", clean)
     audit(session, actor, "SETTINGS_UPDATED", "Portal settings updated", client_ip(request))
     await session.commit()

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.deps import CurrentUser, Session, client_ip
@@ -33,6 +34,9 @@ def _throttle(key: str, limit: int | None = None) -> None:
     if len(q) >= (limit or settings.login_rate_limit):
         raise HTTPException(429, "Too many attempts. Try again later.")
     q.append(now)
+    if len(_attempts) > 10_000:  # unauthenticated callers choose the keys, so cap memory
+        for k in [k for k, v in _attempts.items() if not v or now - v[-1] > settings.login_rate_window_seconds]:
+            _attempts.pop(k, None)
 
 
 class LoginIn(CamelModel):
@@ -103,6 +107,7 @@ async def change_password(body: ChangePasswordIn, user: CurrentUser, request: Re
     if not user.password_hash or not verify_password(body.current_password, user.password_hash):
         raise HTTPException(400, "Current password is incorrect")
     user.password_hash = hash_password(body.new_password)
+    await pwreset.revoke_tokens(session, user)
     audit(session, user, "PASSWORD_CHANGED", "Password changed", client_ip(request))
     await session.commit()
     return {"success": True}
@@ -114,7 +119,11 @@ async def update_profile(body: ProfileIn, user: CurrentUser, request: Request, s
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(user, field, value)
     audit(session, user, "PROFILE_UPDATED", "Profile updated", client_ip(request))
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(400, "Unknown company, department or designation")
     return user_out(user)
 
 
@@ -131,6 +140,10 @@ async def forgot_password(body: ForgotIn, request: Request, session: Session, bg
     """Always answers the same way, so it cannot be used to find out which accounts exist."""
     ip = client_ip(request) or "unknown"
     ident = body.identifier.strip().lower()
+    # Per IP (stops one source mailing many accounts), per account (stops many sources flooding one inbox
+    # and endlessly invalidating its link) and per IP + account.
+    _throttle(f"forgot-ip|{ip}", settings.reset_rate_limit * 4)
+    _throttle(f"forgot-acct|{ident}", settings.reset_rate_limit * 2)
     _throttle(f"forgot|{ip}|{ident}", settings.reset_rate_limit)
     user = (await session.execute(select(User).where(User.domain_id == ident))).scalar_one_or_none()
     if user is None and "@" in ident:
@@ -138,12 +151,21 @@ async def forgot_password(body: ForgotIn, request: Request, session: Session, bg
         matches = (await session.execute(select(User).where(func.lower(User.email) == ident).limit(2))).scalars().all()
         user = matches[0] if len(matches) == 1 else None
     if user is not None and user.active and user.email:
+        # The writes happen after the response, so a known account takes no longer to answer than an unknown one.
+        bg.add_task(_send_reset, user.id, ip)
+    return {"success": True}
+
+
+async def _send_reset(user_id: str, ip: str) -> None:
+    async with SessionLocal() as session:
+        user = await session.get(User, user_id)
+        if user is None or not user.active:
+            return
         token = await pwreset.issue_token(session, user)
         audit(session, user, "PASSWORD_RESET_REQUESTED", f"Password reset requested for {user.domain_id}", ip)
         await session.commit()
-        bg.add_task(mail.send_password_link, SessionLocal, user.email, user.name, pwreset.reset_link(token),
-                    invite=False, minutes=settings.password_reset_minutes)
-    return {"success": True}
+        await mail.send_password_link(SessionLocal, user.email, user.name, pwreset.reset_link(token),
+                                      invite=False, minutes=settings.password_reset_minutes)
 
 
 @router.post("/reset-password")

@@ -2,7 +2,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ManagedUser, UserRole } from '../../types';
-import { Users, Plus, Pencil, Trash2, Search, X, UserCheck, UserX, Mail, Building2, Network, Award, ChevronLeft, ChevronRight, KeyRound } from 'lucide-react';
+import { Users, Plus, Pencil, Trash2, Search, X, UserCheck, UserX, Mail, Building2, Network, Award, ChevronLeft, ChevronRight, KeyRound, FileUp } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -10,9 +10,10 @@ import { Select } from '../ui/Select';
 import { Badge } from '../ui/Badge';
 import { Card, CardBody } from '../ui/Card';
 import { usersApi } from '../../services/api';
+import { BulkUserImport } from './BulkUserImport';
 
 export const UserManagement: React.FC = () => {
-  const { managedUsers, companies, departments, designations, addManagedUser, deleteManagedUser } = useApp();
+  const { managedUsers, companies, departments, designations, addManagedUser, deleteManagedUser, reloadManagedUsers } = useApp();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   
@@ -20,6 +21,8 @@ export const UserManagement: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<ManagedUser | null>(null);
   
   const [showAddUser, setShowAddUser] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
   const emptyForm: Omit<ManagedUser, 'id'> = { name: '', domainId: '', email: '', role: UserRole.EMPLOYEE, companyId: '', departmentId: '', designationId: '', active: true };
   const [newUser, setNewUser] = useState<Omit<ManagedUser, 'id'>>(emptyForm);
   const [page, setPage] = useState(1);
@@ -47,10 +50,13 @@ export const UserManagement: React.FC = () => {
   const newCompanyDepts = useMemo(() => departments.filter(d => newUser.companyId && d.companyIds.includes(newUser.companyId) && d.active), [departments, newUser.companyId]);
   const newCompanyDesigs = useMemo(() => designations.filter(d => newUser.companyId && d.companyIds.includes(newUser.companyId) && d.active), [designations, newUser.companyId]);
 
-  const handleAddUser = () => {
-    if (!newUser.name || !newUser.domainId || !newUser.email) return;
-    addManagedUser(newUser);
+  const passwordTooShort = newPassword.length > 0 && newPassword.length < 8;
+  const handleAddUser = async () => {
+    if (!newUser.name || !newUser.domainId || !newUser.email || passwordTooShort) return;
+    const ok = await addManagedUser({ ...newUser, ...(newPassword ? { password: newPassword } : {}) });
+    if (!ok) return; // keep the form so nothing has to be retyped
     setNewUser(emptyForm);
+    setNewPassword('');
     setShowAddUser(false);
   };
 
@@ -103,11 +109,15 @@ export const UserManagement: React.FC = () => {
           <p className="text-slate-500">{managedUsers.length} users total</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <Button variant="secondary" onClick={() => setShowImport(v => !v)} icon={<FileUp size={16} />}>
+            Import CSV
+          </Button>
           <Button onClick={() => setShowAddUser(!showAddUser)} icon={<Plus size={16} />}>
             Add User
           </Button>
         </div>
       </div>
+      {showImport && <BulkUserImport onClose={() => setShowImport(false)} onDone={reloadManagedUsers} />}
       {/* Add User Form */}
       {showAddUser && (
         <Card className="mb-6 border-indigo-200 bg-indigo-50">
@@ -117,6 +127,12 @@ export const UserManagement: React.FC = () => {
               <Input label="Full Name *" value={newUser.name} onChange={e => setNewUser({ ...newUser, name: e.target.value })} placeholder="e.g. John Doe" />
               <Input label="Domain ID *" value={newUser.domainId} onChange={e => setNewUser({ ...newUser, domainId: e.target.value })} placeholder="e.g. jdoe" />
               <Input label="Email *" type="email" value={newUser.email} onChange={e => setNewUser({ ...newUser, email: e.target.value })} placeholder="john@example.com" />
+            </div>
+            <div className="mb-4 max-w-md">
+              <Input label="Initial password" type="password" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Leave empty to e-mail a set-password link" />
+              <p className={`text-xs mt-1 ${passwordTooShort ? 'text-red-600' : 'text-slate-500'}`}>
+                {passwordTooShort ? 'Minimum 8 characters.' : 'If left empty and SMTP is on, the user gets an e-mail to choose their own password. Otherwise set one here, or later with the key icon.'}
+              </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
               <Select label="Role" value={newUser.role} onChange={e => setNewUser({ ...newUser, role: e.target.value as UserRole })} options={Object.values(UserRole).map(r => ({ value: r, label: r }))} />
@@ -133,7 +149,7 @@ export const UserManagement: React.FC = () => {
               </div>
             </div>
             <div className="flex gap-2">
-              <Button onClick={handleAddUser} disabled={!newUser.name || !newUser.domainId || !newUser.email}>Create User</Button>
+              <Button onClick={handleAddUser} disabled={!newUser.name || !newUser.domainId || !newUser.email || passwordTooShort}>Create User</Button>
               <Button variant="ghost" onClick={() => setShowAddUser(false)}>Cancel</Button>
             </div>
           </CardBody>
@@ -201,19 +217,15 @@ export const UserManagement: React.FC = () => {
                           </div>
                         </>
                       )}
-                      {user.isLocal && (
-                        <div className="flex items-center gap-2 text-sm text-slate-500 italic">
-                          <KeyRound size={14} className="text-indigo-400" />
-                          <span>Local Account</span>
-                        </div>
-                      )}
+                      <div className="flex items-center gap-2 text-sm text-slate-500 italic">
+                        <KeyRound size={14} className={user.isLocal ? 'text-indigo-400' : 'text-amber-500'} />
+                        <span>{user.isLocal ? 'Local Account' : 'No password yet'}</span>
+                      </div>
                     </div>
                   </div>
                   <div className="flex gap-2">
                     <button onClick={() => { setEditingUser({ ...user }); }} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"><Pencil size={16} /></button>
-                    {user.isLocal && (
-                      <button onClick={() => { setResetPasswordTarget(user); setResetPasswordValue(''); setResetPasswordError(''); }} title="Reset Password" className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"><KeyRound size={16} /></button>
-                    )}
+                      <button onClick={() => { setResetPasswordTarget(user); setResetPasswordValue(''); setResetPasswordError(''); }} title={user.isLocal ? 'Reset password' : 'Set password'} aria-label={user.isLocal ? 'Reset password' : 'Set password'} className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"><KeyRound size={16} /></button>
                     <button onClick={() => setDeleteTarget(user)} className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"><Trash2 size={16} /></button>
                   </div>
                 </div>

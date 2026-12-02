@@ -36,6 +36,10 @@ export const authApi = {
     request('/auth/login', { method: 'POST', body: JSON.stringify({ domainId, password }) }),
   me: () =>
     request('/auth/me'),
+  forgotPassword: (identifier: string) =>
+    request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ identifier }) }),
+  resetPassword: (token: string, newPassword: string) =>
+    request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, newPassword }) }),
   updateProfile: (data: Partial<{ companyId: string; departmentId: string; designationId: string }>) =>
     request('/auth/profile', { method: 'PUT', body: JSON.stringify(data) }),
   updateEmail: (email: string) =>
@@ -88,12 +92,20 @@ export const bookingsApi = {
   },
 };
 
+export interface BulkUserRow { name: string; domainId: string; email: string; role?: string; password?: string; company?: string; department?: string; designation?: string }
+export interface BulkUserResult {
+  created: { row: number; domainId: string; name: string; inviteSent: boolean; tempPassword: string | null }[];
+  errors: { row: number; domainId: string; error: string }[];
+}
+
 // ─── Users ───────────────────────────────────────────────
 export const usersApi = {
   getAll: () => request<any[]>('/users'),
   getById: (id: string) => request<any>(`/users/${encodeURIComponent(id)}`),
   create: (user: any) =>
     request('/users', { method: 'POST', body: JSON.stringify(user) }),
+  bulkCreate: (users: BulkUserRow[], sendInvite = true) =>
+    request<BulkUserResult>('/users/bulk', { method: 'POST', body: JSON.stringify({ users, sendInvite }) }),
   update: (id: string, user: any) =>
     request(`/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(user) }),
   delete: (id: string) =>
