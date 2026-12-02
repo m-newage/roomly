@@ -5,7 +5,7 @@ import { AlertTriangle, HelpCircle, X } from 'lucide-react';
 interface ConfirmModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | boolean | Promise<void | boolean>;
   title: string;
   message: string;
   confirmLabel?: string;
@@ -61,7 +61,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             Cancel
           </button>
           <button
-            onClick={() => { onConfirm(); onClose(); }}
+            onClick={async () => { const r = await onConfirm(); if (r !== false) onClose(); }}
             disabled={confirmDisabled}
             className={`px-4 py-2 text-sm font-medium rounded-lg ${btnClass} disabled:opacity-50 disabled:cursor-not-allowed`}
           >

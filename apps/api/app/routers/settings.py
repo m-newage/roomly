@@ -83,7 +83,13 @@ async def test_smtp(body: dict, session: Session):
     to = (body.get("recipientEmail") or "").strip()
     if "@" not in to:
         raise HTTPException(400, "recipientEmail is required")
-    cfg = await _merged_smtp(session, body.get("settings") or body)
+    incoming = body.get("settings") or body
+    saved = await get_setting(session, "smtp") or {}
+    cfg = await _merged_smtp(session, incoming)
+    # Never send the saved password to a different server than the one it was saved for.
+    if any(k in incoming and incoming[k] != saved.get(k) for k in ("host", "port", "username", "useTls")) \
+            and incoming.get("password") in (None, mail.MASK):
+        cfg["password"] = ""
     if not cfg.get("host"):
         raise HTTPException(400, "SMTP host is required")
     try:

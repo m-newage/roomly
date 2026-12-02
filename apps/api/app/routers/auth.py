@@ -17,6 +17,8 @@ from app.services.audit import audit
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 # Simple login throttle per IP + account (single process). Put a real limiter in front for multi-worker deploys.
+# Verified against when the account doesn't exist, so timing is the same either way.
+_DUMMY_HASH = hash_password("not-a-real-password")
 _attempts: dict[str, deque[float]] = defaultdict(deque)
 
 
@@ -61,7 +63,11 @@ async def login(body: LoginIn, request: Request, session: Session):
         await session.execute(select(User).where(User.domain_id == body.domain_id.strip().lower()))
     ).scalar_one_or_none()
     # Same message for unknown user, no password and wrong password: no account enumeration.
-    if user is None or not user.password_hash or not verify_password(body.password, user.password_hash):
+    # Always spend the bcrypt time so response timing does not reveal which accounts exist.
+    if user is None or not user.password_hash:
+        verify_password(body.password, _DUMMY_HASH)
+        raise HTTPException(401, "Invalid credentials")
+    if not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Invalid credentials")
     if not user.active:
         raise HTTPException(403, "Account is deactivated. Please contact your administrator.")
