@@ -1,7 +1,7 @@
 'use client';
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
-import { blocksRoom, Booking, Room, User, UserRole, ITRequirements, AuditLogEntry, AuditAction, BlockedSlot, AppNotification, BookingStatus, PortalSettings, LdapSettings, SmtpSettings, VcIntegrationSettings, VcAvailability, Company, Department, Designation, ManagedUser, DatabaseSettings, ExportManifest, RoomBlockConfig, Facility, ServiceRequest, ServiceStatus, RecurrenceRule } from '../types';
-import { MOCK_USERS } from '../constants';
+import { blocksRoom, Booking, Room, User, UserRole, ITRequirements, AuditLogEntry, BlockedSlot, AppNotification, BookingStatus, PortalSettings, SmtpSettings, Company, Department, Designation, ManagedUser, DatabaseSettings, RoomBlockConfig, Facility, ServiceStatus, RecurrenceRule, RecurringBookingsResult, MAX_RECURRING_INSTANCES } from '../types';
+import { addDays, addMonths, startOfDay } from 'date-fns';
 import { authApi, roomsApi, bookingsApi, usersApi, companiesApi, departmentsApi, designationsApi, blockedSlotsApi, auditApi, settingsApi, blocksApi, facilitiesApi, serviceRequestsApi } from '../services/api';
 
 interface AppState {
@@ -29,8 +29,8 @@ interface AppContextType extends AppState {
   restoreSession: () => Promise<boolean>;
   logout: () => void;
   setCurrentUser: (user: User) => void;
-  addBooking: (booking: Omit<Booking, 'id' | 'userName' | 'userId'>, bookForUserId?: string, deferEmail?: boolean) => Promise<string>;
-  addRecurringBookings: (bookingData: Omit<Booking, 'id' | 'userName' | 'userId'>, rule: RecurrenceRule, bookForUserId?: string) => Promise<number>;
+  addBooking: (booking: Omit<Booking, 'id' | 'userName' | 'userId' | 'status'>, bookForUserId?: string, deferEmail?: boolean) => Promise<string>;
+  addRecurringBookings: (bookingData: Omit<Booking, 'id' | 'userName' | 'userId' | 'status'>, rule: RecurrenceRule, bookForUserId?: string) => Promise<RecurringBookingsResult>;
   editBooking: (id: string, updates: Partial<Omit<Booking, 'id' | 'userId' | 'userName'>>) => Promise<boolean>;
   /** Resolves to null on success or the error message (e.g. 409 conflict) on failure */
   updateBookingStatus: (id: string, status: Booking['status'], cancellationReason?: string) => Promise<string | null>;
@@ -38,7 +38,6 @@ interface AppContextType extends AppState {
   updateITStatus: (bookingId: string, status: ITRequirements['status'], generatedLink?: string, meetingNumber?: string, meetingPassword?: string) => void;
   archiveITTask: (bookingId: string, archived: boolean) => void;
   setViewDate: (date: Date) => void;
-  switchRole: (role: UserRole) => void;
   hasConflict: (roomId: string | null, startTime: Date, endTime: Date, excludeBookingId?: string) => boolean;
 
   // Room Management
@@ -86,7 +85,7 @@ interface AppContextType extends AppState {
   updateFacility: (facility: Facility) => void;
   deleteFacility: (id: string) => void;
 
-  // Import / Export
+  // Data refresh
   refreshData: () => Promise<void>;
   refreshBooking: (id: string) => Promise<void>;
 
@@ -99,6 +98,9 @@ interface AppContextType extends AppState {
   updateUserEmail: (email: string) => Promise<boolean>;
 }
 
+// Placeholder until login completes; unauthenticated screens never read it.
+const ANONYMOUS_USER: User = { id: '', name: 'Guest', role: UserRole.EMPLOYEE, email: '', domainId: '' };
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const generateId = (): string => {
@@ -109,8 +111,8 @@ const generateId = (): string => {
 };
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User>(MOCK_USERS[0]);
-  const currentUserRef = useRef<User>(MOCK_USERS[0]);
+  const [currentUser, setCurrentUser] = useState<User>(ANONYMOUS_USER);
+  const currentUserRef = useRef<User>(ANONYMOUS_USER);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -158,8 +160,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
   const [roomBlocks, setRoomBlocks] = useState<RoomBlockConfig[]>([]);
   const [facilityList, setFacilityList] = useState<Facility[]>([]);
-  const [dataLoaded, setDataLoaded] = useState(false);
-
+  
   // Track which booking ids have already fired the "starts in 15 min" notification
   // so we don't re-notify on every interval tick.
   const notifiedUpcomingRef = useRef<Set<string>>(new Set());
@@ -197,10 +198,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (dbData) setDatabaseSettings(dbData);
       setRoomBlocks(blocksData);
       setFacilityList(facilitiesData);
-      setDataLoaded(true);
     } catch (err) {
       console.error('Failed to load data from the API', err);
-      setDataLoaded(true);
     }
   }, []);
 
@@ -386,7 +385,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const logout = useCallback(() => {
     setIsAuthenticated(false);
-    setCurrentUser(MOCK_USERS[0]);
+    setCurrentUser(ANONYMOUS_USER);
     // Drop everything the previous user could see
     setBookings([]); setAuditLog([]); setBlockedSlots([]); setNotifications([]);
     setManagedUsers([]); setRooms([]);
@@ -452,7 +451,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return blockedConflict;
   }, [rooms, bookings, blockedSlots]);
 
-  const addBooking = useCallback(async (bookingData: Omit<Booking, 'id' | 'userName' | 'userId'>, bookForUserId?: string, deferEmail?: boolean): Promise<string> => {
+  const addBooking = useCallback(async (bookingData: Omit<Booking, 'id' | 'userName' | 'userId' | 'status'>, bookForUserId?: string, deferEmail?: boolean): Promise<string> => {
     if (!isRoleAllowed([UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.RECEPTION, UserRole.IT, UserRole.ADMINISTRATION, UserRole.ADMIN])) {
       throw new Error('Your role cannot create bookings.');
     }
@@ -465,8 +464,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const payload: any = {
       ...bookingData,
-      userId: currentUser.id,
-      userName: currentUser.name,
       startTime: bookingData.startTime.toISOString(),
       endTime: bookingData.endTime.toISOString(),
     };
@@ -490,36 +487,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // ── Recurring bookings ────────────────────────────────────────────────────
   const addRecurringBookings = useCallback(async (
-    bookingData: Omit<Booking, 'id' | 'userName' | 'userId'>,
+    bookingData: Omit<Booking, 'id' | 'userName' | 'userId' | 'status'>,
     rule: RecurrenceRule,
     bookForUserId?: string
-  ): Promise<number> => {
+  ): Promise<RecurringBookingsResult> => {
+    if (startOfDay(rule.endDate) < startOfDay(bookingData.startTime)) {
+      throw new Error('The repeat-until date must be on or after the first booking date.');
+    }
     const recurrenceId = generateId();
     const duration = bookingData.endTime.getTime() - bookingData.startTime.getTime();
-    const dates: Date[] = [];
-    let cursor = new Date(bookingData.startTime);
     const endBound = new Date(rule.endDate);
     endBound.setHours(23, 59, 59, 999);
 
-    while (cursor <= endBound) {
-      dates.push(new Date(cursor));
+    // Derive each occurrence from the start date (not by chaining) so month-ends don't drift (Jan 31 -> Feb 28 -> Mar 31)
+    const occurrence = (i: number): Date => {
       switch (rule.frequency) {
-        case 'daily':    cursor.setDate(cursor.getDate() + 1); break;
-        case 'weekly':   cursor.setDate(cursor.getDate() + 7); break;
-        case 'biweekly': cursor.setDate(cursor.getDate() + 14); break;
-        case 'monthly':  cursor.setMonth(cursor.getMonth() + 1); break;
+        case 'daily':    return addDays(bookingData.startTime, i);
+        case 'weekly':   return addDays(bookingData.startTime, 7 * i);
+        case 'biweekly': return addDays(bookingData.startTime, 14 * i);
+        case 'monthly':  return addMonths(bookingData.startTime, i);
       }
+    };
+    const dates: Date[] = [];
+    let capped = false;
+    for (let i = 0; ; i++) {
+      const d = occurrence(i);
+      if (d > endBound) break;
+      if (dates.length >= MAX_RECURRING_INSTANCES) { capped = true; break; }
+      dates.push(d);
     }
 
     let created = 0;
+    const skipped: RecurringBookingsResult['skipped'] = [];
     for (const date of dates) {
       const startTime = new Date(date);
       const endTime = new Date(date.getTime() + duration);
       try {
         const payload: any = {
           ...bookingData,
-          userId: currentUser.id,
-          userName: currentUser.name,
           startTime: startTime.toISOString(),
           endTime: endTime.toISOString(),
           recurrenceId,
@@ -538,16 +543,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           })),
         }]);
         created++;
-      } catch { /* skip conflicts */ }
+      } catch (err: any) {
+        skipped.push({ date: startTime, reason: err?.message || 'Could not be booked' });
+      }
     }
 
     if (created > 0) {
       addNotification('success', `${created} recurring booking${created !== 1 ? 's' : ''} created for "${bookingData.title}".`);
-    } else {
-      addNotification('error', 'Failed to create recurring bookings.');
     }
-    return created;
-  }, [currentUser, addNotification]);
+    return { created, skipped, capped };
+  }, [addNotification]);
 
   const editBooking = useCallback(async (id: string, updates: Partial<Omit<Booking, 'id' | 'userId' | 'userName'>>): Promise<boolean> => {
     const existing = bookings.find(b => b.id === id);
@@ -562,7 +567,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     try {
-      const apiUpdates: any = { ...updates, userId: currentUser.id, userName: currentUser.name };
+      const apiUpdates: any = { ...updates };
       if (updates.startTime) apiUpdates.startTime = updates.startTime.toISOString();
       if (updates.endTime) apiUpdates.endTime = updates.endTime.toISOString();
       await bookingsApi.update(id, apiUpdates);
@@ -589,7 +594,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     try {
-      await bookingsApi.updateStatus(id, status, currentUser.id, currentUser.name, cancellationReason);
+      await bookingsApi.updateStatus(id, status, cancellationReason);
       // Use the full response from the server to keep all fields in sync
       const updated = await bookingsApi.getById(id) as any;
       setBookings(prev => prev.map(b =>
@@ -614,7 +619,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const cancelBookingSeries = useCallback(async (recurrenceId: string, fromNow = false, cancellationReason?: string) => {
     const now = new Date();
     try {
-      const result = await bookingsApi.cancelSeries(recurrenceId, currentUser.id, currentUser.name, fromNow, cancellationReason);
+      const result = await bookingsApi.cancelSeries(recurrenceId, fromNow, cancellationReason);
       setBookings(prev => prev.map(b => {
         if (b.recurrenceId !== recurrenceId) return b;
         if (fromNow && b.startTime <= now) return b; // leave past/completed untouched
@@ -634,7 +639,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const booking = bookings.find(b => b.id === bookingId);
     try {
-      await bookingsApi.updateITStatus(bookingId, status, generatedLink, meetingNumber, meetingPassword, currentUser.id, currentUser.name);
+      await bookingsApi.updateITStatus(bookingId, status, generatedLink, meetingNumber, meetingPassword);
       setBookings(prev => prev.map(b =>
         b.id === bookingId
         ? {
@@ -658,12 +663,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addNotification('error', err.message || 'Failed to update IT status.');
     }
   }, [bookings, currentUser, isRoleAllowed, addNotification]);
-
-  // Auto-generates a Google Meet / Webex link via the configured integration and completes the IT task.
-  // Returns true on success, false on failure (caller falls back to manual entry).
-
-  // Reschedules an already-generated Google Meet/Webex link to the booking's current time,
-  // keeping the same link — used when the booking's date/time changed after a link was sent.
 
   const archiveITTask = useCallback(async (bookingId: string, archived: boolean) => {
     if (!isRoleAllowed([UserRole.IT, UserRole.ADMIN])) {
@@ -694,11 +693,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, []);
 
-  const switchRole = useCallback((role: UserRole) => {
-    const user = MOCK_USERS.find(u => u.role === role);
-    if (user) setCurrentUser(user);
-  }, []);
-
   // Room Management Functions
   const addRoom = useCallback(async (roomData: Omit<Room, 'id'>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) {
@@ -706,7 +700,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return;
     }
     try {
-      const newRoom = await roomsApi.create(roomData, currentUser.id, currentUser.name) as any;
+      const newRoom = await roomsApi.create(roomData) as any;
       setRooms(prev => [...prev, newRoom]);
       addNotification('success', `Room "${newRoom.name}" added successfully!`);
     } catch (err: any) {
@@ -720,7 +714,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return;
     }
     try {
-      const room = await roomsApi.update(updatedRoom.id, updatedRoom, currentUser.id, currentUser.name) as any;
+      const room = await roomsApi.update(updatedRoom.id, updatedRoom) as any;
       setRooms(prev => prev.map(r => r.id === room.id ? room : r));
       addNotification('success', `Room "${room.name}" updated.`);
     } catch (err: any) {
@@ -735,7 +729,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     const room = rooms.find(r => r.id === id);
     try {
-      await roomsApi.delete(id, currentUser.id, currentUser.name);
+      await roomsApi.delete(id);
       setRooms(prev => prev.filter(r => r.id !== id));
       addNotification('info', `Room "${room?.name}" deleted.`);
     } catch (err: any) {
@@ -752,8 +746,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const slot = await blockedSlotsApi.create(
         { ...slotData, startTime: slotData.startTime.toISOString(), endTime: slotData.endTime.toISOString() },
-        currentUser.id,
-        currentUser.name
       ) as any;
       setBlockedSlots(prev => [...prev, { ...slot, startTime: new Date(slot.startTime), endTime: new Date(slot.endTime) }]);
       const room = rooms.find(r => r.id === slotData.roomId);
@@ -769,7 +761,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return;
     }
     try {
-      await blockedSlotsApi.delete(id, currentUser.id, currentUser.name);
+      await blockedSlotsApi.delete(id);
       setBlockedSlots(prev => prev.filter(bs => bs.id !== id));
       addNotification('info', `Room block removed.`);
     } catch (err: any) {
@@ -784,7 +776,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     const newSettings = { ...settings, ...updates };
     try {
-      await settingsApi.updatePortal(newSettings, currentUser.id, currentUser.name);
+      await settingsApi.updatePortal(newSettings);
       setSettings(newSettings);
       addNotification('success', 'Settings saved successfully.');
     } catch (err: any) {
@@ -797,7 +789,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can modify SMTP settings.'); return; }
     const newSettings = { ...smtpSettings, ...updates };
     try {
-      await settingsApi.updateSmtp(newSettings, currentUser.id, currentUser.name);
+      await settingsApi.updateSmtp(newSettings);
       setSmtpSettings(newSettings);
       addNotification('success', 'SMTP settings saved.');
     } catch (err: any) {
@@ -810,7 +802,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addManagedUser = useCallback(async (userData: Omit<ManagedUser, 'id'>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage users.'); return; }
     try {
-      const newUser = await usersApi.create(userData, currentUser.id, currentUser.name) as any;
+      const newUser = await usersApi.create(userData) as any;
       setManagedUsers(prev => [...prev, newUser]);
       addNotification('success', `User "${newUser.name}" created.`);
     } catch (err: any) {
@@ -821,7 +813,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateManagedUser = useCallback(async (user: ManagedUser) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage users.'); return; }
     try {
-      const updated = await usersApi.update(user.id, user, currentUser.id, currentUser.name) as any;
+      const updated = await usersApi.update(user.id, user) as any;
       setManagedUsers(prev => prev.map(u => u.id === user.id ? updated : u));
       addNotification('success', `User "${user.name}" updated.`);
     } catch (err: any) {
@@ -845,7 +837,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addCompany = useCallback(async (data: Omit<Company, 'id'>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage companies.'); return; }
     try {
-      const c = await companiesApi.create(data, currentUser.id, currentUser.name) as any;
+      const c = await companiesApi.create(data) as any;
       setCompanies(prev => [...prev, c]);
       addNotification('success', `Company "${c.name}" created.`);
     } catch (err: any) {
@@ -856,7 +848,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateCompany = useCallback(async (company: Company) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage companies.'); return; }
     try {
-      const updated = await companiesApi.update(company.id, company, currentUser.id, currentUser.name) as any;
+      const updated = await companiesApi.update(company.id, company) as any;
       setCompanies(prev => prev.map(c => c.id === company.id ? updated : c));
       addNotification('success', `Company "${company.name}" updated.`);
     } catch (err: any) {
@@ -868,7 +860,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage companies.'); return; }
     const c = companies.find(x => x.id === id);
     try {
-      await companiesApi.delete(id, currentUser.id, currentUser.name);
+      await companiesApi.delete(id);
       setCompanies(prev => prev.filter(x => x.id !== id));
       setDepartments(prev => prev.map(d => d.companyIds.includes(id) ? { ...d, companyIds: d.companyIds.filter(cid => cid !== id) } : d));
       setDesignations(prev => prev.map(d => d.companyIds.includes(id) ? { ...d, companyIds: d.companyIds.filter(cid => cid !== id) } : d));
@@ -882,7 +874,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addDepartment = useCallback(async (data: Omit<Department, 'id'>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage departments.'); return; }
     try {
-      const d = await departmentsApi.create(data, currentUser.id, currentUser.name) as any;
+      const d = await departmentsApi.create(data) as any;
       setDepartments(prev => [...prev, d]);
       addNotification('success', `Department "${d.name}" created.`);
     } catch (err: any) {
@@ -893,7 +885,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateDepartment = useCallback(async (dept: Department) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage departments.'); return; }
     try {
-      const updated = await departmentsApi.update(dept.id, dept, currentUser.id, currentUser.name) as any;
+      const updated = await departmentsApi.update(dept.id, dept) as any;
       setDepartments(prev => prev.map(d => d.id === dept.id ? updated : d));
       addNotification('success', `Department "${dept.name}" updated.`);
     } catch (err: any) {
@@ -905,7 +897,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage departments.'); return; }
     const d = departments.find(x => x.id === id);
     try {
-      await departmentsApi.delete(id, currentUser.id, currentUser.name);
+      await departmentsApi.delete(id);
       setDepartments(prev => prev.filter(x => x.id !== id));
       addNotification('info', `Department "${d?.name}" deleted.`);
     } catch (err: any) {
@@ -917,7 +909,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addDesignation = useCallback(async (data: Omit<Designation, 'id'>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage designations.'); return; }
     try {
-      const d = await designationsApi.create(data, currentUser.id, currentUser.name) as any;
+      const d = await designationsApi.create(data) as any;
       setDesignations(prev => [...prev, d]);
       addNotification('success', `Designation "${d.name}" created.`);
     } catch (err: any) {
@@ -928,7 +920,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateDesignation = useCallback(async (desig: Designation) => {
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage designations.'); return; }
     try {
-      const updated = await designationsApi.update(desig.id, desig, currentUser.id, currentUser.name) as any;
+      const updated = await designationsApi.update(desig.id, desig) as any;
       setDesignations(prev => prev.map(d => d.id === desig.id ? updated : d));
       addNotification('success', `Designation "${desig.name}" updated.`);
     } catch (err: any) {
@@ -940,7 +932,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage designations.'); return; }
     const d = designations.find(x => x.id === id);
     try {
-      await designationsApi.delete(id, currentUser.id, currentUser.name);
+      await designationsApi.delete(id);
       setDesignations(prev => prev.filter(x => x.id !== id));
       addNotification('info', `Designation "${d?.name}" deleted.`);
     } catch (err: any) {
@@ -1018,10 +1010,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [facilityList, isRoleAllowed, addNotification]);
 
-  // Export Data
-
-  // Import Data
-
   // Service Request management
   const updateServiceStatus = useCallback(async (requestId: string, status: ServiceStatus) => {
     try {
@@ -1075,7 +1063,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       updateITStatus,
       archiveITTask,
       setViewDate,
-      switchRole,
       hasConflict,
       addRoom,
       updateRoom,

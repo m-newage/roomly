@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Company, Department, Designation } from '../../types';
 import { Building2, FolderTree, Award, Plus, Pencil, Trash2, X, Save } from 'lucide-react';
@@ -7,7 +7,7 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Badge } from '../ui/Badge';
-import { Card, CardBody, CardHeader } from '../ui/Card';
+import { Card, CardHeader } from '../ui/Card';
 
 export const CompanyDeptManagement: React.FC = () => {
   const { companies, departments, designations, addCompany, updateCompany, deleteCompany, addDepartment, updateDepartment, deleteDepartment, addDesignation, updateDesignation, deleteDesignation } = useApp();

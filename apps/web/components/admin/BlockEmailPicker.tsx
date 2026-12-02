@@ -2,7 +2,6 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Search, X, Plus, Mail, User } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import type { ManagedUser } from '../../types';
 
 interface BlockEmailPickerProps {
   label: string;

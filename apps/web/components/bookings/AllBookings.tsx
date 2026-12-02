@@ -14,7 +14,7 @@ import { AdjustEndTimeModal } from '../common/AdjustEndTimeModal';
 const ITEMS_PER_PAGE = 8;
 
 export const AllBookings: React.FC = () => {
-  const { bookings, rooms, currentUser, updateBookingStatus, editBooking: contextEditBooking, hasConflict, addNotification } = useApp();
+  const { bookings, rooms, currentUser, updateBookingStatus } = useApp();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<BookingStatus | 'ALL'>('ALL');
   const [page, setPage] = useState(1);

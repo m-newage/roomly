@@ -1,5 +1,6 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
 import { AppProvider, useApp } from '../../context/AppContext';
 import { Sidebar } from './Sidebar';
@@ -42,16 +43,38 @@ const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     } catch {}
     return () => systemTheme.removeEventListener('change', syncTheme);
   }, []);
-  const toggleTheme = () => {
-    const nextTheme = !darkMode;
-    document.documentElement.classList.toggle('dark', nextTheme);
-    setDarkMode(nextTheme);
-    try { localStorage.setItem('theme', nextTheme ? 'dark' : 'light'); } catch {}
+  const toggleTheme = (origin?: { x: number; y: number }) => {
+    const next = !darkMode;
+    const root = document.documentElement;
+    const apply = () => {
+      flushSync(() => setDarkMode(next));
+      root.classList.toggle('dark', next);
+    };
+    try { localStorage.setItem('theme', next ? 'dark' : 'light'); } catch {}
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    type VT = { ready: Promise<void>; finished: Promise<void> };
+    const start = (document as Document & { startViewTransition?: (cb: () => void) => VT }).startViewTransition;
+    // Freeze per-element transitions while the theme flips so nothing fades out of step.
+    root.classList.add('theme-switching');
+    const done = () => requestAnimationFrame(() => root.classList.remove('theme-switching'));
+    if (!start || reduced) { apply(); done(); return; }
+    const x = origin?.x ?? window.innerWidth / 2;
+    const y = origin?.y ?? 0;
+    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = start.call(document, apply);
+    transition.ready.then(() => {
+      root.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 550, easing: 'cubic-bezier(.4, 0, .2, 1)', pseudoElement: '::view-transition-new(root)' },
+      );
+    }).catch(() => {});
+    transition.finished.finally(done);
   };
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [pathname]);
   useEffect(() => {
     if (isAuthenticated) { setAuthChecked(true); return; }
     restoreSession().finally(() => setAuthChecked(true));
+    // Session restore must run exactly once on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -82,7 +105,7 @@ const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           onToggleCollapse={() => setCollapsed(c => { try { localStorage.setItem('sidebar-collapsed', String(!c)); } catch {} return !c; })}
         />
       </div>
-      <div className={`flex-1 flex flex-col min-w-0 transition-[margin] duration-300 ${collapsed ? 'lg:ml-[72px]' : 'lg:ml-64'} print:ml-0 print:w-full`}>
+      <div className={`flex-1 flex flex-col min-w-0 transition-[margin-left] duration-[240ms] ease-[cubic-bezier(.4,0,.2,1)] ${collapsed ? 'lg:ml-[72px]' : 'lg:ml-64'} print:ml-0 print:w-full`}>
         <div className="print:hidden">
           <Header onToggleSidebar={() => setSidebarOpen(o => !o)} darkMode={darkMode} onToggleDarkMode={toggleTheme} />
         </div>

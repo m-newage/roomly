@@ -79,6 +79,16 @@ export interface RecurrenceRule {
   endDate: Date;
 }
 
+export interface RecurringBookingsResult {
+  created: number;
+  /** Occurrences that could not be booked, with the server's reason (e.g. a conflict) */
+  skipped: { date: Date; reason: string }[];
+  /** True when the range held more than MAX_RECURRING_INSTANCES occurrences and the rest were dropped */
+  capped: boolean;
+}
+
+export const MAX_RECURRING_INSTANCES = 52;
+
 /** IN_PERSON: room, no link. VIRTUAL: online, room optional (e.g. a private room), link optional. HYBRID: room + online. */
 export type MeetingMode = 'IN_PERSON' | 'VIRTUAL' | 'HYBRID';
 
@@ -190,27 +200,6 @@ export interface PortalSettings {
   itAutoAssign: boolean;
 }
 
-export interface LdapSettings {
-  enabled: boolean;
-  serverUrl: string;
-  port: number;
-  useSsl: boolean;
-  bindDn: string;
-  bindPassword: string;
-  baseDn: string;
-  userSearchFilter: string;
-  usernameAttribute: string;
-  emailAttribute: string;
-  displayNameAttribute: string;
-  groupSearchBase: string;
-  adminGroupDn: string;
-  itGroupDn: string;
-  receptionGroupDn: string;
-  administrationGroupDn: string;
-  connectionTimeout: number;
-  searchTimeout: number;
-}
-
 export interface SmtpSettings {
   enabled: boolean;
   host: string;
@@ -226,50 +215,6 @@ export interface SmtpSettings {
   sendITTaskNotification: boolean;
   sendDailyDigest: boolean;
   ccReception: boolean;
-}
-
-export interface GoogleMeetCompanyConfig {
-  enabled: boolean;
-  serviceAccountEmail: string;
-  privateKey: string;
-  impersonateEmail: string;
-}
-
-export interface WebexAccountConfig {
-  id: string;
-  label: string;
-  /** When false, this account is skipped for new link generation. Missing = enabled (accounts saved before this flag existed). */
-  enabled?: boolean;
-  clientId: string;
-  clientSecret: string;
-  refreshToken: string;
-}
-
-export interface VcIntegrationSettings {
-  googleMeet: {
-    companies: Record<string, GoogleMeetCompanyConfig>;
-  };
-  webex: {
-    enabled: boolean;
-    /** Company IDs allowed to use Webex — the account pool itself stays shared across all of them */
-    companies: string[];
-    accounts: WebexAccountConfig[];
-  };
-}
-
-/** Non-secret subset of VcIntegrationSettings — safe for any authenticated user (used to drive the
- *  platform picker in the booking form and to resolve a Webex account id to its label in the IT Queue). */
-export interface VcAvailability {
-  googleMeet: {
-    /** Company IDs with Google Meet auto-generation enabled */
-    companies: string[];
-  };
-  webex: {
-    enabled: boolean;
-    /** Company IDs allowed to use Webex */
-    companies: string[];
-    accounts: { id: string; label: string }[];
-  };
 }
 
 export interface Company {
@@ -317,13 +262,6 @@ export interface DatabaseSettings {
   serverVersion: string;
   schemaRevision: string | null;
   readOnly: boolean;
-}
-
-export interface ExportManifest {
-  version: string;
-  exportedAt: string;
-  exportedBy: string;
-  sections: string[];
 }
 
 export interface RoomBlockConfig {

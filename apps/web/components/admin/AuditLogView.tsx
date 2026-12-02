@@ -4,7 +4,6 @@ import { useApp } from '../../context/AppContext';
 import { format } from 'date-fns';
 import { Search, ClipboardList, User, Clock, Globe, Filter, Download } from 'lucide-react';
 import { Pagination } from '../common/Pagination';
-import { AuditAction } from '../../types';
 
 const PAGE_SIZE = 15;
 

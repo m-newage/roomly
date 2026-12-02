@@ -4,7 +4,7 @@ import { AlertCircle, ArrowRight, CalendarDays, Eye, EyeOff, LockKeyhole, Moon, 
 import { useApp } from '../../context/AppContext';
 import styles from './LoginPage.module.css';
 
-export const LoginPage: React.FC<{ darkMode: boolean; onToggleDarkMode: () => void }> = ({ darkMode, onToggleDarkMode }) => {
+export const LoginPage: React.FC<{ darkMode: boolean; onToggleDarkMode: (origin?: { x: number; y: number }) => void }> = ({ darkMode, onToggleDarkMode }) => {
   const { login, settings } = useApp();
   const [domainId, setDomainId] = useState('');
   const [password, setPassword] = useState('');
@@ -43,7 +43,7 @@ export const LoginPage: React.FC<{ darkMode: boolean; onToggleDarkMode: () => vo
       <section className={styles.signin} aria-labelledby="login-heading">
         <div className={styles.signinHeader}>
           <div className={styles.brand}><span className={styles.brandMark}><img src="/roomly-mark.svg" alt="" width={46} height={46} /></span><span className={styles.brandName}>{portalName}<small>YOUR SPACE TO CONNECT</small></span></div>
-          <button className={styles.themeToggle} type="button" onClick={onToggleDarkMode} aria-label={darkMode ? 'Switch to day mode' : 'Switch to night mode'} title={darkMode ? 'Switch to day mode' : 'Switch to night mode'}>
+          <button className={styles.themeToggle} type="button" onClick={e => { const r = e.currentTarget.getBoundingClientRect(); onToggleDarkMode({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); }} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}>
             {darkMode ? <Sun size={19} aria-hidden="true" /> : <Moon size={19} aria-hidden="true" />}
           </button>
         </div>

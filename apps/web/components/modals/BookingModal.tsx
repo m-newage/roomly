@@ -1,9 +1,9 @@
 'use client';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Room, Booking, BookingStatus, UserRole, MeetingMode, blocksRoom, ITRequirements, ServiceCategory, ServiceRequest, SERVICE_ITEMS, SERVICE_CATEGORY_LABELS, BookingAttachment, RecurrenceFrequency, RecurrenceRule } from '../../types';
-import { format, addHours, addWeeks, addMonths, addDays } from 'date-fns';
-import { X, Calendar, Clock, Monitor, CheckCircle, User, Briefcase, AlertTriangle, Mail, Plus, XCircle, MapPin, Users, ChevronDown, Search, Loader2, Coffee, Package, Paperclip, FileText, Trash2, Repeat, Video, Globe } from 'lucide-react';
+import { Room, Booking, BookingStatus, UserRole, MeetingMode, blocksRoom, ITRequirements, ServiceCategory, ServiceRequest, SERVICE_ITEMS, SERVICE_CATEGORY_LABELS, BookingAttachment, RecurrenceFrequency, RecurrenceRule, MAX_RECURRING_INSTANCES } from '../../types';
+import { format, addHours } from 'date-fns';
+import { X, Calendar, Clock, Monitor, CheckCircle, User, Briefcase, AlertTriangle, Mail, Plus, XCircle, MapPin, Users, ChevronDown, Search, Loader2, Coffee, Package, Paperclip, FileText, Repeat, Video, Globe } from 'lucide-react';
 import { DatePicker } from '../shared/DatePicker';
 import { usersApi, bookingsApi, attachmentsApi } from '../../services/api';
 import { isValidUrl } from '../../utils/url';
@@ -57,16 +57,22 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   const [attendeeIds, setAttendeeIds] = useState<string[]>([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
-  const [duration, setDuration] = useState(1);
+  // Raw string so the field can be cleared while typing without producing NaN
+  const [durationInput, setDurationInput] = useState('1');
+  const setDuration = (hours: number) => setDurationInput(String(hours));
+  const parsedDuration = parseFloat(durationInput);
+  const duration = Number.isFinite(parsedDuration) ? parsedDuration : 0;
   const [participants, setParticipants] = useState(2);
 
   // Members must be active users other than the organiser; keep participants >= members + 1
   useEffect(() => {
     if (attendeeIds.length > 0 && participants < attendeeIds.length + 1) setParticipants(attendeeIds.length + 1);
+    // Intentionally keyed on attendeeIds only: re-running on `participants` would fight the user's manual edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attendeeIds]);
   useEffect(() => {
     if (bookForUserId && attendeeIds.includes(bookForUserId)) setAttendeeIds(prev => prev.filter(id => id !== bookForUserId));
+    // Intentionally keyed on bookForUserId only: attendeeIds changes are validated elsewhere.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookForUserId]);
 
@@ -92,6 +98,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
     setBookingMinute(String(preSelectedTime.getMinutes()).padStart(2, '0'));
     setBookingAmPm(h >= 12 ? 'PM' : 'AM');
     if (!existingBooking) setSelectedRoomId(preSelectedRoom?.id ?? null);
+    // Intentionally excludes existingBooking: re-sync only when a different slot/room is clicked.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preSelectedTime, preSelectedRoom]);
 
@@ -271,6 +278,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
       setRecurrenceFrequency('weekly');
       setRecurrenceEndDate('');
     }
+    // Reset the form only when the modal opens/closes or switches mode; the omitted props are read once as initial values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, isEditMode]);
 
@@ -366,6 +374,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   useEffect(() => {
     if (!canAddMembers) setAttendeeIds(prev => (prev.length ? [] : prev));
   }, [canAddMembers]);
+
+  // Escape closes the dialog (unless the nested email prompt is open, which has its own Cancel)
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !showEmailPrompt) onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen, showEmailPrompt, onClose]);
 
   if (!isOpen) return null;
 
@@ -479,7 +495,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
       agenda: agenda.trim() || undefined,
       startTime: computedStartTime,
       endTime: addHours(computedStartTime, duration),
-      status: BookingStatus.CONFIRMED,
       participants,
       notifyEmails,
       itRequirements: {
@@ -510,7 +525,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
       },
       // No room -> nothing to serve food/stationery to (the Administration Services section is hidden)
       serviceRequests: (!hasRoom ? [] : Object.entries(selectedServices)
-        .filter(([_, v]) => v.enabled && v.items.length > 0)
+        .filter(([, v]) => v.enabled && v.items.length > 0)
         .map(([cat, v]) => {
           const timeParts = Object.entries(v.itemTimes)
             .filter(([item, time]) => v.items.includes(item) && time)
@@ -545,7 +560,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
         frequency: recurrenceFrequency,
         endDate: new Date(recurrenceEndDate + 'T23:59:59'),
       };
-      await addRecurringBookings(bookingData, rule, bookForUserId || undefined);
+      const { created, skipped, capped } = await addRecurringBookings(bookingData, rule, bookForUserId || undefined);
+      const capNote = capped ? ` Only the first ${MAX_RECURRING_INSTANCES} occurrences were considered.` : '';
+      if (created === 0) {
+        const detail = skipped.slice(0, 5).map(s => `${format(s.date, 'MMM d')} (${s.reason})`).join('; ');
+        setSubmitError(`No bookings were created. ${detail}${skipped.length > 5 ? '…' : ''}${capNote}`);
+        return;
+      }
+      if (skipped.length > 0 || capped) {
+        const list = skipped.map(s => `${format(s.date, 'MMM d')} (${s.reason})`).join('; ');
+        addNotification('warning', `${created} created, ${skipped.length} skipped${skipped.length ? `: ${list}` : ''}.${capNote}`);
+      }
     } else {
       // For new bookings with files: defer confirmation email until after upload
       const hasFiles = pendingFiles.length > 0;
@@ -587,8 +612,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
               </div>
             </div>
             <div className="mb-4">
-              <label className="block text-sm font-medium text-slate-700 mb-1">Email Address</label>
+              <label htmlFor="booking-email" className="block text-sm font-medium text-slate-700 mb-1">Email Address</label>
               <input
+                id="booking-email"
                 type="email"
                 value={emailInput}
                 onChange={e => { setEmailInput(e.target.value); setEmailError(''); }}
@@ -612,6 +638,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
         </div>
       )}
       <div
+        role="dialog" aria-modal="true" aria-labelledby="booking-modal-title"
         className="bg-white w-full max-w-2xl max-h-[90vh] rounded-2xl shadow-2xl overflow-y-auto"
         style={{ animation: 'scaleUp 0.2s ease-out' }}
       >
@@ -622,7 +649,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.1),transparent)]" />
           <div className="relative flex justify-between items-start">
             <div>
-              <h3 className="text-lg font-bold">{isEditMode ? 'Edit Booking' : 'New Booking'}</h3>
+              <h3 id="booking-modal-title" className="text-lg font-bold">{isEditMode ? 'Edit Booking' : 'New Booking'}</h3>
               <div className="flex items-center gap-3 mt-2 text-indigo-100 text-sm">
                 <span className="flex items-center gap-1.5 bg-white/15 backdrop-blur-sm px-2.5 py-1 rounded-lg">
                   {meetingMode === 'VIRTUAL' ? <Video size={13} /> : meetingMode === 'HYBRID' ? <Globe size={13} /> : <Users size={13} />}
@@ -644,8 +671,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                 )}
               </div>
             </div>
-            <button onClick={onClose} className="p-1.5 hover:bg-white/20 rounded-lg transition-colors">
-              <X size={20} />
+            <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 hover:bg-white/20 rounded-lg transition-colors">
+              <X size={20} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -721,12 +748,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                   <div className="md:col-span-3">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Meeting Type</label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <span id="booking-mode-label" className="block text-xs font-semibold text-slate-600 mb-1">Meeting Type</span>
+                    <div role="group" aria-labelledby="booking-mode-label" className="grid grid-cols-3 gap-2">
                       {MODE_OPTIONS.map(m => (
                         <button
                           key={m.value}
                           type="button"
+                          aria-pressed={meetingMode === m.value}
                           disabled={isCompletedBooking}
                           onClick={() => { setMeetingMode(m.value); setErrors(prev => ({ ...prev, room: '' })); }}
                           className={`px-3 py-2.5 rounded-xl border text-left transition-all ${
@@ -746,8 +774,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                   </div>
                   {(
                   <div className="md:col-span-3 relative">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Room {roomRequired ? <span className="text-red-400">*</span> : <span className="text-slate-400 font-normal">(optional)</span>}</label>
+                    <label id="booking-room-label" className="block text-xs font-semibold text-slate-600 mb-1">Room {roomRequired ? <span className="text-red-400">*</span> : <span className="text-slate-400 font-normal">(optional)</span>}</label>
                     <button
+                      id="booking-room"
                       type="button"
                       onClick={() => setRoomDropdownOpen(!roomDropdownOpen)}
                       className={`w-full px-3 py-2.5 border rounded-xl text-sm bg-slate-50 hover:bg-white transition-colors outline-none focus:ring-2 focus:ring-indigo-500 flex items-center justify-between gap-2 text-left ${errors.room ? 'border-red-300' : 'border-slate-200'}`}
@@ -826,13 +855,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Start Time</label>
                     <div className="flex items-center gap-1">
-                      <input type="number" min={1} max={12} value={bookingHourInput}
+                      <input type="number" aria-label="Start hour" min={1} max={12} value={bookingHourInput}
                         onChange={e => setBookingHourInput(e.target.value)}
                         onBlur={() => setBookingHourInput(String(parsedHour))}
                         className="w-12 flex-shrink-0 px-1.5 py-2.5 border border-slate-200 rounded-xl text-sm text-center focus:ring-2 focus:ring-indigo-500 outline-none bg-slate-50"
                       />
                       <span className="text-slate-300 font-bold flex-shrink-0">:</span>
-                      <input type="number" min={0} max={59} value={bookingMinute}
+                      <input type="number" aria-label="Start minute" min={0} max={59} value={bookingMinute}
                         onChange={e => setBookingMinute(e.target.value)}
                         onBlur={() => setBookingMinute(String(parsedMinute).padStart(2, '0'))}
                         className="w-12 flex-shrink-0 px-1.5 py-2.5 border border-slate-200 rounded-xl text-sm text-center focus:ring-2 focus:ring-indigo-500 outline-none bg-slate-50"
@@ -848,9 +877,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Duration (hrs)</label>
-                    <input type="number" min={0.5} max={maxDuration} step={0.5} value={duration}
-                      onChange={(e) => setDuration(Math.min(maxDuration, Math.max(0.5, Number(e.target.value))))}
+                    <label htmlFor="booking-duration" className="block text-xs font-semibold text-slate-600 mb-1">Duration (hrs)</label>
+                    <input id="booking-duration" type="number" min={0.5} max={maxDuration} step={0.5} value={durationInput}
+                      onChange={(e) => setDurationInput(e.target.value)}
+                      onBlur={() => setDuration(Math.min(maxDuration, Math.max(0.5, duration || 1)))}
                       className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-slate-50 hover:bg-white transition-colors ${errors.duration ? 'border-red-300' : 'border-slate-200'}`}
                     />
                     {errors.duration ? <p className="text-[10px] text-red-500 mt-0.5">{errors.duration}</p> : <p className="text-[10px] text-slate-400 mt-0.5">Maximum {maxDuration} hour{maxDuration === 1 ? '' : 's'} per booking</p>}
@@ -943,16 +973,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Title <span className="text-red-400">*</span></label>
-                    <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)}
+                    <label htmlFor="booking-title" className="block text-xs font-semibold text-slate-600 mb-1">Title <span className="text-red-400">*</span></label>
+                    <input id="booking-title" type="text" required value={title} onChange={(e) => setTitle(e.target.value)}
                       placeholder="e.g. Q3 Marketing Strategy"
                       className={`w-full px-3 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm bg-slate-50 hover:bg-white transition-colors ${errors.title ? 'border-red-300' : 'border-slate-200'}`}
                     />
                     {errors.title && <p className="text-[10px] text-red-500 mt-0.5">{errors.title}</p>}
                   </div>
                   <div className="relative">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Company <span className="text-red-400">*</span></label>
+                    <label id="booking-company-label" className="block text-xs font-semibold text-slate-600 mb-1">Company <span className="text-red-400">*</span></label>
                     <button
+                      id="booking-company"
                       type="button"
                       onClick={() => { setCompanyDropdownOpen(!companyDropdownOpen); setDepartmentDropdownOpen(false); }}
                       className={`w-full px-3 py-2.5 border rounded-xl text-sm bg-slate-50 hover:bg-white transition-colors outline-none focus:ring-2 focus:ring-indigo-500 flex items-center justify-between gap-2 text-left ${errors.company ? 'border-red-300' : 'border-slate-200'}`}
@@ -988,8 +1019,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                     {errors.company && <p className="text-[10px] text-red-500 mt-0.5">{errors.company}</p>}
                   </div>
                   <div className="relative">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Department <span className="text-red-400">*</span></label>
+                    <label id="booking-department-label" className="block text-xs font-semibold text-slate-600 mb-1">Department <span className="text-red-400">*</span></label>
                     <button
+                      id="booking-department"
                       type="button"
                       onClick={() => { if (company) { setDepartmentDropdownOpen(!departmentDropdownOpen); setCompanyDropdownOpen(false); } }}
                       className={`w-full px-3 py-2.5 border rounded-xl text-sm bg-slate-50 hover:bg-white transition-colors outline-none focus:ring-2 focus:ring-indigo-500 flex items-center justify-between gap-2 text-left ${!company ? 'opacity-50 cursor-not-allowed' : ''} ${errors.department ? 'border-red-300' : 'border-slate-200'}`}
@@ -1021,8 +1053,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                     {errors.department && <p className="text-[10px] text-red-500 mt-0.5">{errors.department}</p>}
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Chair Person <span className="text-red-400">*</span></label>
-                    <input type="text" required value={chairPerson} onChange={(e) => setChairPerson(e.target.value)}
+                    <label htmlFor="booking-chair" className="block text-xs font-semibold text-slate-600 mb-1">Chair Person <span className="text-red-400">*</span></label>
+                    <input id="booking-chair" type="text" required value={chairPerson} onChange={(e) => setChairPerson(e.target.value)}
                       placeholder="Name of the person leading"
                       className={`w-full px-3 py-2.5 border rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm bg-slate-50 hover:bg-white transition-colors ${errors.chairPerson ? 'border-red-300' : 'border-slate-200'}`}
                     />
@@ -1084,8 +1116,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                     </div>
                   )}
                   <div className="col-span-2">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Meeting Agenda</label>
-                    <textarea value={agenda} onChange={(e) => setAgenda(e.target.value)}
+                    <label htmlFor="booking-agenda" className="block text-xs font-semibold text-slate-600 mb-1">Meeting Agenda</label>
+                    <textarea id="booking-agenda" value={agenda} onChange={(e) => setAgenda(e.target.value)}
                       placeholder="Enter meeting agenda or key topics..."
                       rows={3}
                       className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm bg-slate-50 hover:bg-white transition-colors resize-none"
@@ -1183,8 +1215,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Participants</label>
-                    <input type="number" min={1} max={100} value={participants}
+                    <label htmlFor="booking-participants" className="block text-xs font-semibold text-slate-600 mb-1">Participants</label>
+                    <input id="booking-participants" type="number" min={1} max={100} value={participants}
                       onChange={(e) => setParticipants(Number(e.target.value))}
                       className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none bg-slate-50 hover:bg-white transition-colors ${capacityExceeded ? 'border-amber-300' : 'border-slate-200'}`}
                     />

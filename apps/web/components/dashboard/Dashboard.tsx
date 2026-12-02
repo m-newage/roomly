@@ -2,11 +2,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
-import { UserRole, BookingStatus, Room, Booking, MeetingMode, blocksRoom } from '../../types';
+import { UserRole, BookingStatus, Booking, MeetingMode, blocksRoom } from '../../types';
 import { useRouter } from 'next/navigation';
-import { Calendar, Clock, CheckCircle, Monitor, Users, Plus, AlertTriangle, MapPin, ArrowRight, Zap, Sun, Sunrise, Moon, Video, ChevronDown, X } from 'lucide-react';
-import { format, isSameDay, addHours, differenceInMinutes } from 'date-fns';
-import { LucideIcon } from 'lucide-react';
+import { Calendar, Clock, CheckCircle, Monitor, Users, MapPin, ArrowRight, Sun, Sunrise, Moon, Video, ChevronDown, X } from 'lucide-react';
+import { format, isSameDay, differenceInMinutes } from 'date-fns';
 import { BookingModal } from '../modals/BookingModal';
 import { CalendarView } from '../calendar/CalendarView';
 import { DatePicker } from '../shared/DatePicker';
@@ -106,11 +105,6 @@ export const Dashboard: React.FC = () => {
   const hour = now.getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const GreetingIcon = hour < 12 ? Sunrise : hour < 17 ? Sun : Moon;
-  const bannerGradient = hour < 12
-    ? 'from-indigo-500 via-blue-600 to-cyan-600'
-    : hour < 17
-    ? 'from-indigo-500 via-indigo-600 to-violet-700'
-    : 'from-slate-700 via-indigo-700 to-indigo-900';
 
   const getRoom = (roomId: string | null) => (roomId ? rooms.find(r => r.id === roomId) : undefined);
 
@@ -268,7 +262,7 @@ export const Dashboard: React.FC = () => {
               <span className="text-indigo-200 text-[11px] font-bold uppercase tracking-[0.15em]">{greeting}! 👋</span>
             </div>
             <h1 className="text-3xl lg:text-4xl font-extrabold tracking-tight leading-tight text-white drop-shadow-sm">
-              Let's make today productive
+              Let&apos;s make today productive
             </h1>
             <p className="text-indigo-200 text-sm mt-3 leading-relaxed">
               Book a room, manage meetings, and stay organized.
@@ -409,7 +403,7 @@ export const Dashboard: React.FC = () => {
               </div>
               <div>
                 <p className="text-sm font-semibold text-amber-900">
-                  "{b.title}" starts in {minsLeft <= 1 ? 'less than a minute' : `${minsLeft} minutes`}!
+                  &quot;{b.title}&quot; starts in {minsLeft <= 1 ? 'less than a minute' : `${minsLeft} minutes`}!
                 </p>
                 <p className="text-xs text-amber-700">{roomLabel(room, b.roomId)} · {format(b.startTime, 'h:mm a')}</p>
               </div>
