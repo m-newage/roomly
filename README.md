@@ -18,7 +18,9 @@ The previous Express/Prisma/Vite version is kept in [`legacy/`](legacy) for refe
   administrator approves or rejects it. The room calendar is blocked only after approval.
 - **No double booking:** rooms are locked per booking and a PostgreSQL exclusion constraint backs it up.
 - **Everything is audited** (admin only): bookings, requests, approvals, rejections, settings, logins.
-- **Sign in:** local passwords. LDAP is shown as "coming soon".
+- **Sign in:** local passwords. Admins add users one by one or import a CSV (Admin > Users). New users and anyone who
+  clicks "Forgot password?" get an e-mailed link to choose a password (needs SMTP, see Admin > SMTP; use the Mailpit
+  dev profile locally). Without SMTP, admins set passwords by hand. LDAP is shown as "coming soon".
 
 Design notes, the bug list from the old app and the full decision log: [docs/MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md).
 

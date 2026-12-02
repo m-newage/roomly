@@ -53,7 +53,7 @@ class BookingCreate(CamelModel):
     title: str = Field(min_length=1, max_length=200)
     start_time: datetime
     end_time: datetime
-    participants: int = Field(ge=1)
+    participants: int = Field(ge=1, le=10000)
     company: str = Field(min_length=1, max_length=200)
     department: str = Field(min_length=1, max_length=200)
     chair_person: str = Field(min_length=1, max_length=200)
@@ -80,7 +80,7 @@ class BookingUpdate(CamelModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     start_time: datetime | None = None
     end_time: datetime | None = None
-    participants: int | None = Field(default=None, ge=1)
+    participants: int | None = Field(default=None, ge=1, le=10000)
     company: str | None = Field(default=None, min_length=1, max_length=200)
     department: str | None = Field(default=None, min_length=1, max_length=200)
     chair_person: str | None = Field(default=None, min_length=1, max_length=200)

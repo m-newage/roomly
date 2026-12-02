@@ -5,6 +5,7 @@ os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://smartroom:smartroom@127.0.0.1:55432/smartroom_test"
 )
 os.environ["LOGIN_RATE_LIMIT"] = "1000"
+os.environ["RESET_RATE_LIMIT"] = "1000"
 
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
@@ -38,7 +39,7 @@ async def _clean():
     async with SessionLocal() as s:
         await s.execute(text(
             "TRUNCATE audit_logs, service_requests, booking_attachments, bookings, blocked_slots, "
-            "rooms, users, app_settings, companies, departments, designations CASCADE"))
+            "rooms, users, password_reset_tokens, app_settings, companies, departments, designations CASCADE"))
         await s.commit()
 
 

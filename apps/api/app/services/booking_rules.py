@@ -1,7 +1,7 @@
 """Booking rules. This module is the single owner of conflict prevention and mode validation."""
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -106,7 +106,10 @@ async def ensure_slot_free(
 
 
 def local_tz(portal: dict) -> ZoneInfo:
-    return ZoneInfo(portal.get("timezone") or settings.default_timezone)
+    try:
+        return ZoneInfo(portal.get("timezone") or settings.default_timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo(settings.default_timezone)
 
 
 def check_portal_rules(portal: dict, start: datetime, end: datetime, *, creating: bool) -> None:

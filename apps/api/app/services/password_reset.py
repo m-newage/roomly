@@ -20,7 +20,9 @@ def _hash(token: str) -> str:
 
 async def issue_token(session: AsyncSession, user: User, *, minutes: int | None = None) -> str:
     """Create a fresh token for the user, invalidating any earlier unused ones. Caller commits."""
-    await session.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+    await revoke_tokens(session, user)
+    # Housekeeping: used or expired rows are of no use to anyone.
+    await session.execute(delete(PasswordResetToken).where(PasswordResetToken.expires_at < datetime.now(timezone.utc)))
     token = secrets.token_urlsafe(32)
     ttl = minutes or settings.password_reset_minutes
     session.add(PasswordResetToken(user_id=user.id, token_hash=_hash(token),
@@ -28,8 +30,13 @@ async def issue_token(session: AsyncSession, user: User, *, minutes: int | None 
     return token
 
 
+async def revoke_tokens(session: AsyncSession, user: User) -> None:
+    """Drop every outstanding link, e.g. after the password was changed another way. Caller commits."""
+    await session.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+
+
 def reset_link(token: str) -> str:
-    return f"{settings.app_url.rstrip('/')}/?reset={token}"
+    return f"{settings.app_url.rstrip('/')}/#reset={token}"
 
 
 async def find_valid(session: AsyncSession, token: str) -> tuple[PasswordResetToken, User] | None:
