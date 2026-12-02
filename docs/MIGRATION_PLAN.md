@@ -1,15 +1,19 @@
 # Migration Plan: Roomly → Next.js + FastAPI
 
-Status: **Milestone 1 backend is implemented** (`apps/api`, 68 passing tests). Frontend (`apps/web`) and milestones 2–3 are not started.
+Status: **Milestones 1–3 and the Next.js frontend are implemented** (`apps/api` with 68 passing tests, `apps/web`, Docker Compose stack). Remaining items are listed at the bottom of this table.
 
 | Step | State |
 |---|---|
 | `infra` + FastAPI skeleton + Alembic baseline | Done |
 | Auth, users, rooms, reference data, blocked slots, audit, portal settings | Done |
 | Bookings with locking, DB constraint and meeting modes + concurrency tests | Done |
-| `apps/web` (Next.js) | Not started |
-| Milestone 2 (IT queue, services, series, attachments) | Not started |
-| Milestone 3 (email, Zoom/Meet/Teams/Webex link creation, LDAP) | Not started |
+| Team lead role, room requests (approve/reject/withdraw, audited) | Done |
+| `apps/web` (Next.js), Playwright e2e smoke | Done |
+| Milestone 2 (IT queue, services, series, attachments) | Done |
+| Milestone 3: email (SMTP + Mailpit dev catcher) | Done |
+| Milestone 3: automatic Zoom/Meet/Teams/Webex link creation | Future (paste-a-link for now) |
+| Milestone 3: LDAP login | Future (UI shows "Coming soon") |
+| Push branch / open PR, org repo description and topics | Pending |
 
 ## 1. Decisions
 
