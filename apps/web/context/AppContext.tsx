@@ -29,7 +29,7 @@ interface AppContextType extends AppState {
   restoreSession: () => Promise<boolean>;
   logout: () => void;
   setCurrentUser: (user: User) => void;
-  addBooking: (booking: Omit<Booking, 'id' | 'userName' | 'userId'>, bookForUserId?: string, deferEmail?: boolean) => Promise<string | null>;
+  addBooking: (booking: Omit<Booking, 'id' | 'userName' | 'userId'>, bookForUserId?: string, deferEmail?: boolean) => Promise<string>;
   addRecurringBookings: (bookingData: Omit<Booking, 'id' | 'userName' | 'userId'>, rule: RecurrenceRule, bookForUserId?: string) => Promise<number>;
   editBooking: (id: string, updates: Partial<Omit<Booking, 'id' | 'userId' | 'userName'>>) => Promise<boolean>;
   /** Resolves to null on success or the error message (e.g. 409 conflict) on failure */
@@ -168,7 +168,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const refreshData = useCallback(async () => {
     const role = currentUserRef.current?.role;
     const isAdmin = role === UserRole.ADMIN;
-    const isElevated = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.ADMINISTRATION].includes(role as UserRole);
     try {
       const [roomsData, bookingsData, usersData, companiesData, depsData, desigsData, slotsData, auditData, portalData, smtpData, dbData, blocksData, facilitiesData] = await Promise.all([
         roomsApi.getAll().catch(() => []),
@@ -209,14 +208,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     currentUserRef.current = currentUser;
   }, [currentUser]);
-
-  // Only run initial data fetch if a token already exists (page refresh / restored session).
-  // For fresh logins, login/restoreSession all call refreshData().
-  useEffect(() => {
-    try {
-      if (sessionStorage.getItem('smartbook_token')) refreshData();
-    } catch { /* sessionStorage unavailable */ }
-  }, [refreshData]);
 
   // ── 15-min upcoming meeting reminder ─────────────────────────────────────
   // Check every 60 seconds whether any of the current user's upcoming bookings
@@ -283,9 +274,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Keeps the calendar and booking lists in sync for all users without a full page reload.
   useEffect(() => {
     if (!isAuthenticated) return;
+    let inFlight = false;
+    let active = true;
     const poll = async () => {
+      if (inFlight || document.hidden) return;
+      inFlight = true;
       try {
         const data = await bookingsApi.getAll();
+        if (!active) return;
         setBookings(data.map((b: any) => ({
           ...b,
           startTime: new Date(b.startTime),
@@ -299,10 +295,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         })));
       } catch {
         // silently ignore — stale data is better than an error notification
+      } finally {
+        inFlight = false;
       }
     };
     const interval = setInterval(poll, 30_000);
-    return () => clearInterval(interval);
+    document.addEventListener('visibilitychange', poll);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', poll);
+    };
   }, [isAuthenticated]);
 
   // Profile setup check — force first-time domain users to set company/department/designation (skip for ADMIN)
@@ -439,9 +442,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return blockedConflict;
   }, [rooms, bookings, blockedSlots]);
 
-  const addBooking = useCallback(async (bookingData: Omit<Booking, 'id' | 'userName' | 'userId'>, bookForUserId?: string, deferEmail?: boolean): Promise<string | null> => {
+  const addBooking = useCallback(async (bookingData: Omit<Booking, 'id' | 'userName' | 'userId'>, bookForUserId?: string, deferEmail?: boolean): Promise<string> => {
     if (!isRoleAllowed([UserRole.EMPLOYEE, UserRole.TEAM_LEAD, UserRole.RECEPTION, UserRole.IT, UserRole.ADMINISTRATION, UserRole.ADMIN])) {
-      return null;
+      throw new Error('Your role cannot create bookings.');
     }
 
     // Validate participants against room capacity
@@ -450,34 +453,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addNotification('warning', `Participants (${bookingData.participants}) exceed room capacity (${room.capacity}).`);
     }
 
-    try {
-      const payload: any = {
-        ...bookingData,
-        userId: currentUser.id,
-        userName: currentUser.name,
-        startTime: bookingData.startTime.toISOString(),
-        endTime: bookingData.endTime.toISOString(),
-      };
-      if (bookForUserId) {
-        payload.bookForUserId = bookForUserId;
-      }
-      const newBooking = await bookingsApi.create(payload, deferEmail) as any;
-      setBookings(prev => [...prev, { ...newBooking, startTime: new Date(newBooking.startTime), endTime: new Date(newBooking.endTime), serviceRequests: (newBooking.serviceRequests || []).map((sr: any) => ({ ...sr, completedAt: sr.completedAt ? new Date(sr.completedAt) : undefined, createdAt: new Date(sr.createdAt) })) }]);
-      if (newBooking.status === 'REQUESTED') {
-        addNotification('info', 'Room request sent for approval');
-      } else if (newBooking.status === 'PENDING') {
-        addNotification('info', `Booking "${newBooking.title}" submitted and pending approval.`);
-      } else {
-        addNotification('success', `Booking "${newBooking.title}" confirmed successfully!`);
-      }
-      if (newBooking.itRequirements?.vcRequired || newBooking.itRequirements?.avSetup) {
-        addNotification('info', 'IT team has been notified about your setup requirements.');
-      }
-      return newBooking.id;
-    } catch (err: any) {
-      addNotification('error', err.message || 'Failed to create booking.');
-      return null;
+    const payload: any = {
+      ...bookingData,
+      userId: currentUser.id,
+      userName: currentUser.name,
+      startTime: bookingData.startTime.toISOString(),
+      endTime: bookingData.endTime.toISOString(),
+    };
+    if (bookForUserId) {
+      payload.bookForUserId = bookForUserId;
     }
+    const newBooking = await bookingsApi.create(payload, deferEmail) as any;
+    setBookings(prev => [...prev, { ...newBooking, startTime: new Date(newBooking.startTime), endTime: new Date(newBooking.endTime), serviceRequests: (newBooking.serviceRequests || []).map((sr: any) => ({ ...sr, completedAt: sr.completedAt ? new Date(sr.completedAt) : undefined, createdAt: new Date(sr.createdAt) })) }]);
+    if (newBooking.status === 'REQUESTED') {
+      addNotification('info', 'Room request sent for approval');
+    } else if (newBooking.status === 'PENDING') {
+      addNotification('info', `Booking "${newBooking.title}" submitted and pending approval.`);
+    } else {
+      addNotification('success', `Booking "${newBooking.title}" confirmed successfully!`);
+    }
+    if (newBooking.itRequirements?.vcRequired || newBooking.itRequirements?.avSetup) {
+      addNotification('info', 'IT team has been notified about your setup requirements.');
+    }
+    return newBooking.id;
   }, [currentUser, isRoleAllowed, addNotification, rooms]);
 
   // ── Recurring bookings ────────────────────────────────────────────────────

@@ -180,11 +180,35 @@
 .dark .animate-pulse .bg-slate-100,
 .dark .bg-slate-100.animate-pulse { background-color: #334155; }
 
-/* ── 13. Scrollbar (Webkit) ─────────────────────────────────────────────── */
-.dark ::-webkit-scrollbar              { width: 6px; height: 6px; }
-.dark ::-webkit-scrollbar-track        { background: #0f172a; }
-.dark ::-webkit-scrollbar-thumb        { background: #334155; border-radius: 3px; }
-.dark ::-webkit-scrollbar-thumb:hover  { background: #475569; }
+/* Use the same native scrollbar geometry in both themes. */
+:root {
+  --scroll-thumb: #64748b;
+  --scroll-track: #f1f5f9;
+}
+
+:root.dark {
+  --scroll-thumb: #94a3b8;
+  --scroll-track: #0f172a;
+}
+
+:root, * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+}
+
+@media screen {
+  .app-content-scroll {
+    scrollbar-gutter: stable;
+  }
+
+  .app-content-scroll:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
+@media (forced-colors: active) {
+  :root, * { scrollbar-color: auto; }
+}
 
 /* ── 14. Print / PDF export ─────────────────────────────────────────────── */
 @media print {

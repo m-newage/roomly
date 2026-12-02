@@ -41,7 +41,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, darkMode, onTog
     <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 sm:px-8 sticky top-0 z-10">
       <div className="flex items-center gap-4">
         {/* Mobile hamburger */}
-        <button onClick={onToggleSidebar} className="lg:hidden p-2 text-slate-500 hover:text-slate-900 rounded-md">
+        <button type="button" aria-label="Open navigation" onClick={onToggleSidebar} className="lg:hidden p-2 text-slate-500 hover:text-slate-900 rounded-md">
           <Menu size={22} />
         </button>
         {/* Welcome — full on lg+, short on sm–md, first name only on mobile */}
@@ -60,7 +60,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, darkMode, onTog
         {/* Dark mode toggle */}
         <button
           onClick={onToggleDarkMode}
-          title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+          title={darkMode ? 'Switch to day mode' : 'Switch to night mode'}
           className="p-2 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-50 transition-colors"
         >
           {darkMode ? <Sun size={18} /> : <Moon size={18} />}
@@ -68,6 +68,9 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, darkMode, onTog
 
         <div ref={panelRef} className="relative">
           <button
+            type="button"
+            aria-label="Notifications"
+            aria-expanded={showNotifications}
             onClick={() => setShowNotifications(!showNotifications)}
             className={`relative p-2 rounded-lg transition-colors ${showNotifications ? 'bg-indigo-50 text-indigo-600' : 'text-slate-400 hover:text-indigo-600 hover:bg-slate-50'}`}
           >
@@ -80,7 +83,7 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, darkMode, onTog
           </button>
 
           {showNotifications && (
-            <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50 animate-slide-in">
+            <div className="absolute right-0 top-full mt-2 w-[min(20rem,calc(100vw-2rem))] sm:w-96 bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50 animate-slide-in">
               <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
                 <h4 className="font-bold text-slate-900 text-sm">Notifications</h4>
                 {unreadCount > 0 && (

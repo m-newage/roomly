@@ -1,0 +1,95 @@
+.weekGrid {
+  display: grid;
+}
+
+.weekRoomLanes {
+  display: grid;
+  grid-template-columns: repeat(var(--week-room-count), minmax(0, 1fr));
+}
+
+.weekGrid, .dayGrid {
+  --hour-line: #dce3ee;
+  --half-hour-line: #edf0f6;
+  --event-surface: #ecebff;
+  --event-text: #342778;
+  --event-edge: #6a56df;
+  --block-surface: #fff3d8;
+  --block-text: #7c4511;
+  --block-edge: #d38a1c;
+  --today-heading: #f2efff;
+  --slot-hover: #eef0ff;
+}
+
+:global(.dark) .weekGrid, :global(.dark) .dayGrid {
+  --hour-line: #374458;
+  --half-hour-line: #2a3547;
+  --event-surface: #37306a;
+  --event-text: #ede9ff;
+  --event-edge: #a89aff;
+  --block-surface: #4a3522;
+  --block-text: #ffdda9;
+  --block-edge: #efbe66;
+  --today-heading: #282341;
+  --slot-hover: #303358;
+}
+
+.todayHeading {
+  background: var(--today-heading);
+  box-shadow: inset 0 2px var(--event-edge);
+}
+
+.hour {
+  position: relative;
+  border-bottom: 1px solid var(--hour-line);
+  background-image: linear-gradient(var(--half-hour-line), var(--half-hour-line));
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 1px;
+}
+
+.slot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  font-size: .7rem;
+  font-weight: 600;
+  color: var(--event-text);
+}
+
+.slot span { visibility: hidden; }
+.slot:hover, .slot:focus-visible { background: var(--slot-hover); }
+.slot:hover span, .slot:focus-visible span { visibility: visible; }
+
+.event {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: hidden;
+  padding: 2px 4px;
+  border-left: 2px solid var(--event-edge);
+  border-radius: .25rem;
+  background: var(--event-surface);
+  color: var(--event-text);
+  text-align: left;
+  font-size: .65rem;
+  line-height: 1rem;
+}
+
+.event > * {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.event { cursor: pointer; }
+button.event:hover { filter: brightness(1.08); }
+
+.block {
+  border-color: var(--block-edge);
+  background: var(--block-surface);
+  color: var(--block-text);
+}

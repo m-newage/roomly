@@ -11,7 +11,7 @@ import { BookingModal } from '../modals/BookingModal';
 import { CalendarView } from '../calendar/CalendarView';
 import { DatePicker } from '../shared/DatePicker';
 import { MeetingModeBadge, roomLabel } from '../shared/MeetingModeBadge';
-import { getClosedDays, isClosedDay } from '../shared/workingHours';
+import { getClosedDays, getOfficeMinutes, isClosedDay } from '../shared/workingHours';
 
 export const Dashboard: React.FC = () => {
   const { currentUser, bookings, rooms, settings } = useApp();
@@ -21,18 +21,26 @@ export const Dashboard: React.FC = () => {
   const router = useRouter();
 
   // Quick Book state
+  const [suggestedStart] = useState(() => {
+    const date = new Date();
+    const { start, end } = getOfficeMinutes(settings);
+    let minutes = Math.max((date.getHours() + 1) * 60, start);
+    if (minutes >= end) {
+      date.setDate(date.getDate() + 1);
+      minutes = start;
+    }
+    for (let days = 0; days < 7 && isClosedDay(date, closedDays); days++) {
+      date.setDate(date.getDate() + 1);
+      minutes = start;
+    }
+    date.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+    return date;
+  });
   const [selectedRoomId, setSelectedRoomId] = useState('');
-  const [selectedDate, setSelectedDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const nowH = new Date().getHours();
-  const [qbHourInput, setQbHourInput] = useState(() => {
-    const h = nowH < 17 ? Math.max(8, nowH + 1) : 9;
-    return String(h === 0 ? 12 : h > 12 ? h - 12 : h);
-  });
-  const [qbMinute, setQbMinute] = useState('00');
-  const [qbAmPm, setQbAmPm] = useState<'AM' | 'PM'>(() => {
-    const h = nowH < 17 ? Math.max(8, nowH + 1) : 9;
-    return h >= 12 ? 'PM' : 'AM';
-  });
+  const [selectedDate, setSelectedDate] = useState(() => format(suggestedStart, 'yyyy-MM-dd'));
+  const [qbHourInput, setQbHourInput] = useState(() => format(suggestedStart, 'h'));
+  const [qbMinute, setQbMinute] = useState(() => format(suggestedStart, 'mm'));
+  const [qbAmPm, setQbAmPm] = useState<'AM' | 'PM'>(() => suggestedStart.getHours() >= 12 ? 'PM' : 'AM');
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [quickBookError, setQuickBookError] = useState('');
   const [qbRoomDropdownOpen, setQbRoomDropdownOpen] = useState(false);

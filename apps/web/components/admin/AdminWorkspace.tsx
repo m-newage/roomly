@@ -67,15 +67,15 @@ export const AdminWorkspace: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full bg-slate-50">
+    <div className="flex min-w-0 flex-col bg-slate-50 xl:flex-row">
       {/* Secondary Sidebar */}
-      <div className="w-64 bg-white border-r border-slate-200 flex flex-col overflow-y-auto">
+      <div className="w-full shrink-0 border-b border-slate-200 bg-white xl:w-56 xl:border-b-0 xl:border-r">
         <div className="p-6 pb-2">
           <h2 className="text-lg font-bold text-slate-900">Admin Workspace</h2>
           <p className="text-xs text-slate-500 mt-1">Manage portal settings</p>
         </div>
         
-        <div className="flex-1 px-4 py-4 space-y-6">
+        <div className="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-4 xl:grid-cols-1">
           {navGroups.map((group, idx) => {
             const visibleItems = group.items.filter(item => item.roles.includes(currentUser.role));
             if (visibleItems.length === 0) return null;
@@ -109,7 +109,7 @@ export const AdminWorkspace: React.FC = () => {
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-w-0 flex-1">
         {renderContent()}
       </div>
     </div>

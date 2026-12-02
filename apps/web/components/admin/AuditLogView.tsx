@@ -141,7 +141,7 @@ export const AuditLogView: React.FC = () => {
       </div>
 
       {paginated.length > 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="min-w-0 overflow-x-auto bg-white rounded-xl border border-slate-200 shadow-sm" role="region" aria-label="Audit log entries" tabIndex={0}>
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wide">
               <tr>

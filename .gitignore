@@ -42,3 +42,8 @@ __pycache__/
 .next/
 tsconfig.tsbuildinfo
 next-env.d.ts
+
+# Browser test artifacts
+.playwright-mcp/
+playwright-report/
+test-results/

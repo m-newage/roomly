@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ s.service }} Status</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1a1d21;--mute:#667085;--line:#e4e7ec;--ok:#12805c;--bad:#c0262d;--warn:#b25e09}
+@media(prefers-color-scheme:dark){:root{--bg:#111418;--card:#1b1f25;--fg:#e8eaed;--mute:#98a2b3;--line:#2c323a;--ok:#3ecf8e;--bad:#ff6b6b;--warn:#f5a524}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:880px;margin:0 auto;padding:32px 16px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin-bottom:16px}
+.hero{display:flex;align-items:center;gap:14px}
+.dot{width:16px;height:16px;border-radius:50%;background:var(--mute);flex:none}
+.ok .dot{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 25%,transparent)}
+.down .dot{background:var(--bad)}.degraded .dot{background:var(--warn)}
+.hero b{font-size:18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.k{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.v{font-size:17px;font-weight:600}
+a{color:inherit}.links a{display:inline-block;margin:0 8px 8px 0;padding:6px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none}
+.links a:hover,.links a:focus-visible{border-color:var(--fg)}
+h2{font-size:15px;margin:0 0 10px}table{width:100%;border-collapse:collapse;font-size:13px}
+td{padding:5px 6px;border-top:1px solid var(--line)}
+code{font-family:ui-monospace,monospace}.m{display:inline-block;min-width:52px;color:var(--mute)}
+details{margin-top:6px}summary{cursor:pointer;font-weight:600}
+</style></head><body><main>
+<h1>{{ s.service }}</h1><p class="sub">{{ request.url.netloc }} · refreshes every 5 s</p>
+
+<div id="live">
+{% macro stat(label, value) %}<div><div class="k">{{ label }}</div><div class="v">{{ value }}</div></div>{% endmacro %}
+{% set up = s.uptime_seconds %}
+<div class="card hero {{ s.status }}" id="hero" role="status" aria-live="polite"><span class="dot"></span>
+  <div><b>{{ "API is running" if s.status == "ok" else "API is up, database unreachable" }}</b>
+  <div class="sub" style="margin:0">{{ s.service }}</div></div></div>
+<div class="card grid">
+  {{ stat("Database", "Connected" if s.database.ok else "Unreachable (" ~ s.database.error ~ ")") }}
+  {{ stat("DB latency", (s.database.latency_ms ~ " ms") if s.database.latency_ms is not none else "–") }}
+  {{ stat("Uptime", "%dd %dh %dm %ds"|format(up // 86400, up % 86400 // 3600, up % 3600 // 60, up % 60)) }}
+  {{ stat("Version", s.version) }}
+  {{ stat("Python / PID", s.python ~ " / " ~ s.pid) }}
+  {{ stat("Server time", s.server_time[11:19] ~ " UTC") }}
+</div>
+<div class="card"><h2>Endpoints <span class="sub">({{ s.endpoints|length }})</span></h2>
+{% for tag, eps in by_tag.items() %}
+  <details data-t="{{ tag }}"><summary>{{ tag }} ({{ eps|length }})</summary>
+  <table>{% for e in eps %}<tr><td><span class="m">{{ e.methods|join(",") }}</span></td><td><code>{{ e.path }}</code></td></tr>{% endfor %}</table></details>
+{% endfor %}</div>
+</div>
+
+<div class="card links"><h2>Documentation</h2>
+ <a href="/docs">Swagger UI</a><a href="/redoc">ReDoc</a><a href="/openapi.json">openapi.json</a>
+ <a href="/api/health">/api/health</a><a href="/api/status">/api/status</a></div>
+</main>
+<script>
+// Re-fetch this server-rendered page and swap #live; if the fetch fails the API is down.
+const live=document.getElementById("live");
+async function tick(){
+  try{
+    const r=await fetch(location.pathname,{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);
+    const doc=new DOMParser().parseFromString(await r.text(),"text/html");
+    const open=[...live.querySelectorAll("details[open]")].map(d=>d.dataset.t);
+    live.replaceChildren(...doc.getElementById("live").childNodes);
+    live.querySelectorAll("details").forEach(d=>d.open=open.includes(d.dataset.t));
+  }catch(e){
+    const h=document.getElementById("hero");h.className="card hero down";
+    h.querySelector("b").textContent="API is not responding";h.querySelector(".sub").textContent=String(e.message||e);
+  }
+}
+setInterval(tick,5000);
+</script></body></html>

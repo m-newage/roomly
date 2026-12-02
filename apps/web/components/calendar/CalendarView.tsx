@@ -1,15 +1,19 @@
 'use client';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { Room, Booking, BookingStatus, UserRole, blocksRoom } from '../../types';
-import { format, addDays, isSameDay, getHours, startOfWeek } from 'date-fns';
+import { format, addDays, isSameDay, startOfWeek } from 'date-fns';
 import { ChevronLeft, ChevronRight, MapPin, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff, Wrench, Video } from 'lucide-react';
 import { isMaintenanceReason } from '../../utils/blockedSlots';
 import { BookingModal } from '../modals/BookingModal';
 import { BookingDetail } from '../bookings/BookingDetail';
 import { MeetingModeBadge, roomLabel } from '../shared/MeetingModeBadge';
-import { getClosedDays, getWorkingDays, isClosedDay, getOfficeMinutes, isoWeekday } from '../shared/workingHours';
+import { getClosedDays, isClosedDay, getOfficeMinutes } from '../shared/workingHours';
+import { DatePicker } from '../shared/DatePicker';
+import { CalendarMonth } from './CalendarMonth';
+import { atHour, CalendarWeekGrid } from './CalendarWeekGrid';
+import timelineStyles from './CalendarTimeline.module.css';
 
 type ViewMode = 'day' | 'week';
 
@@ -21,13 +25,12 @@ const FACILITY_ICONS: Record<string, React.FC<{ size?: number; className?: strin
 };
 
 const SLOT_HEIGHT_DAY = 64;
-const SLOT_HEIGHT_WEEK = 44;
 
 /**
  * Isolated component that manages its own 1-minute timer.
  * Only this component re-renders on each tick instead of the whole CalendarView.
  */
-const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight: number }> = React.memo(({ startHour, endHour, slotHeight }) => {
+const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight: number; showLabel?: boolean }> = React.memo(({ startHour, endHour, slotHeight, showLabel = true }) => {
   const [minutes, setMinutes] = useState(() => {
     const n = new Date();
     return n.getHours() * 60 + n.getMinutes();
@@ -42,17 +45,17 @@ const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight
   }, []);
 
   const hourFrac = minutes / 60;
-  if (hourFrac < startHour || hourFrac > endHour + 2) return null;
+  if (hourFrac < startHour || hourFrac >= endHour) return null;
   const top = (hourFrac - startHour) * slotHeight;
   const now = new Date();
   return (
     <div className="absolute left-0 right-0 z-10 pointer-events-none" style={{ top: `${top}px` }}>
       <div className="flex items-center">
-        <div className="w-16 flex justify-end pr-1">
-          <span className="text-[9px] font-bold text-red-500 bg-red-50 px-1 rounded">{format(now, 'h:mm')}</span>
-        </div>
-        <div className="flex-1 h-[2px] bg-red-500 relative">
-          <div className="absolute -left-1 -top-[3px] w-2 h-2 bg-red-500 rounded-full" />
+        {showLabel && <div className="w-16 flex justify-end pr-1">
+          <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-1 rounded">{format(now, 'h:mm')}</span>
+        </div>}
+        <div className="flex-1 h-[2px] bg-indigo-500 relative">
+          <div className="absolute left-0 -top-[3px] w-2 h-2 bg-indigo-500 rounded-full" />
         </div>
       </div>
     </div>
@@ -60,12 +63,13 @@ const CurrentTimeLine: React.FC<{ startHour: number; endHour: number; slotHeight
 });
 CurrentTimeLine.displayName = 'CurrentTimeLine';
 
-export const CalendarView: React.FC = () => {
+export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNavigator = false }) => {
   const { rooms, bookings, viewDate, setViewDate, currentUser, blockedSlots, roomBlocks, settings } = useApp();
   const [selectedBlock, setSelectedBlock] = useState<string>('ALL');
+  const [selectedRoom, setSelectedRoom] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<{room: Room, time: Date} | null>(null);
-  const [hoveredSlot, setHoveredSlot] = useState<string | null>(null);
+  const [isCompact, setIsCompact] = useState<boolean | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('day');
   const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
@@ -75,28 +79,45 @@ export const CalendarView: React.FC = () => {
   const office = getOfficeMinutes(settings);
   const DEFAULT_START_HOUR = Math.floor(office.start / 60);
   const DEFAULT_END_HOUR = Math.max(DEFAULT_START_HOUR + 1, Math.ceil(office.end / 60));
-  const gridRef = useRef<HTMLDivElement>(null);
-  const didAutoScroll = useRef(false);
-
-  // Auto-scroll to current hour on mount
+  const startHour = showAllHours ? 0 : DEFAULT_START_HOUR;
+  const endHour = showAllHours ? 24 : DEFAULT_END_HOUR;
   useEffect(() => {
-    if (didAutoScroll.current || !gridRef.current) return;
-    const now = new Date();
-    const currentHour = now.getHours();
-    const slotHeight = viewMode === 'week' ? SLOT_HEIGHT_WEEK : SLOT_HEIGHT_DAY;
-    const startHour = showAllHours ? 0 : DEFAULT_START_HOUR;
-    const scrollTo = Math.max(0, (currentHour - startHour - 1)) * slotHeight;
-    gridRef.current.scrollTop = scrollTo;
-    didAutoScroll.current = true;
-  }, [viewMode, showAllHours]);
+    const query = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsCompact(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
-  const filteredRooms = rooms.filter(r => {
+  const roomBookings = useMemo(() => {
+    const byRoom = new Map<string | null, Booking[]>();
+    for (const booking of bookings) {
+      if (!blocksRoom(booking.status)) continue;
+      const group = byRoom.get(booking.roomId);
+      if (group) group.push(booking);
+      else byRoom.set(booking.roomId, [booking]);
+    }
+    for (const group of byRoom.values()) group.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+    return byRoom;
+  }, [bookings]);
+
+  const blocksByRoom = useMemo(() => {
+    const byRoom = new Map<string, typeof blockedSlots>();
+    for (const block of blockedSlots) {
+      const group = byRoom.get(block.roomId);
+      if (group) group.push(block);
+      else byRoom.set(block.roomId, [block]);
+    }
+    return byRoom;
+  }, [blockedSlots]);
+
+  const matchingRooms = rooms.filter(r => {
     // Hide restricted rooms the current user cannot book
     const isPrivileged = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.IT].includes(currentUser.role);
     if (r.restricted && !isPrivileged && !r.allowedUserIds?.includes(currentUser.id)) return false;
     if (selectedBlock !== 'ALL' && r.block !== selectedBlock) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
       return r.name.toLowerCase().includes(q) ||
         r.type.toLowerCase().includes(q) ||
         r.block.toLowerCase().includes(q) ||
@@ -105,74 +126,40 @@ export const CalendarView: React.FC = () => {
     }
     return true;
   });
+  const filteredRooms = selectedRoom ? matchingRooms.filter(room => room.id === selectedRoom) : matchingRooms;
+  const unfiltered = selectedBlock === 'ALL' && !searchQuery.trim() && !selectedRoom;
+  const visibleBookings = [
+    ...filteredRooms.flatMap(room => roomBookings.get(room.id) ?? []),
+    ...(unfiltered ? roomBookings.get(null) ?? [] : []),
+  ];
 
-  const timeSlots = showAllHours
-    ? Array.from({ length: 24 }, (_, i) => i)
-    : Array.from({ length: DEFAULT_END_HOUR - DEFAULT_START_HOUR }, (_, i) => i + DEFAULT_START_HOUR);
-
-  const setDateHours = (date: Date, hours: number) => {
-    const newDate = new Date(date);
-    newDate.setHours(hours, 0, 0, 0);
-    return newDate;
-  };
-
-  const getBookingForSlot = (room: Room, hour: number, date: Date): Booking | undefined => {
-    const slotStart = setDateHours(date, hour).getTime();
-    const slotEnd = setDateHours(date, hour + 1).getTime();
-    return bookings.find(b =>
-      b.roomId === room.id &&
-      blocksRoom(b.status) &&
-      isSameDay(b.startTime, date) &&
-      b.startTime.getTime() < slotEnd &&
-      b.endTime.getTime() > slotStart
-    );
-  };
-
-  const getBlockedSlotFor = (room: Room, hour: number, date: Date) => {
-    const slotStart = setDateHours(date, hour).getTime();
-    const slotEnd = setDateHours(date, hour + 1).getTime();
-    return blockedSlots.find(bs =>
-      bs.roomId === room.id &&
-      bs.startTime.getTime() < slotEnd &&
-      bs.endTime.getTime() > slotStart
-    );
-  };
-
-  const isSlotBlocked = (room: Room, hour: number, date: Date): boolean => !!getBlockedSlotFor(room, hour, date);
+  const timeSlots = Array.from({ length: endHour - startHour }, (_, i) => i + startHour);
 
   const canViewAllBookings = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.IT, UserRole.ADMINISTRATION].includes(currentUser.role);
 
-  const getRoomStatus = useCallback((room: Room, date: Date): { label: string; color: string } => {
+  const getRoomStatus = (room: Room, date: Date): { label: string; color: string } => {
     const now = new Date();
     if (!isSameDay(date, now)) return { label: 'N/A', color: 'bg-slate-100 text-slate-500' };
-    const currentBooking = bookings.find(b =>
-      b.roomId === room.id && blocksRoom(b.status) &&
-      b.startTime <= now && b.endTime > now
-    );
+    const scheduled = roomBookings.get(room.id) ?? [];
+    const currentBooking = scheduled.find(b => b.startTime <= now && b.endTime > now);
     if (currentBooking) return { label: 'In Use', color: 'bg-red-100 text-red-700' };
-    const nextBooking = bookings.find(b =>
-      b.roomId === room.id && blocksRoom(b.status) &&
+    const nextBooking = scheduled.find(b =>
       isSameDay(b.startTime, now) && b.startTime > now &&
       b.startTime.getTime() - now.getTime() < 3600000
     );
     if (nextBooking) return { label: `In ${Math.ceil((nextBooking.startTime.getTime() - now.getTime()) / 60000)}m`, color: 'bg-amber-100 text-amber-700' };
     return { label: 'Available', color: 'bg-green-100 text-green-700' };
-  }, [bookings]);
+  };
 
-  const handleSlotClick = (room: Room, hour: number, date: Date) => {
-    const booking = getBookingForSlot(room, hour, date);
-    if (booking) return; // booking block in overlay handles its own click
-    if (isSlotBlocked(room, hour, date)) return;
-
+  const handleSlotClick = (room: Room, time: Date) => {
     // Closed days (non-working days) cannot be booked when allowWeekendBookings is off
-    if (isClosedDay(date, closedDays)) return;
+    if (isClosedDay(time, closedDays)) return;
 
     // Block if maintenance mode is on (except admin)
     if (settings.maintenanceMode && currentUser.role !== UserRole.ADMIN) return;
 
-    const slotTime = setDateHours(date, hour);
-    if (slotTime.getTime() < Date.now()) return;
-    setSelectedSlot({ room, time: slotTime });
+    if (time.getTime() < Date.now()) return;
+    setSelectedSlot({ room, time });
     setEditBooking(null);
     setIsModalOpen(true);
   };
@@ -181,10 +168,10 @@ export const CalendarView: React.FC = () => {
   const handleNextDay = () => setViewDate(addDays(viewDate, viewMode === 'week' ? 7 : 1));
   const handleToday = () => setViewDate(new Date());
 
-  const weekDays = viewMode === 'week'
-    ? Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(viewDate, { weekStartsOn: 1 }), i))
-        .filter(d => getWorkingDays(settings).includes(isoWeekday(d)))
-    : [viewDate];
+  const weekStart = startOfWeek(viewDate, { weekStartsOn: 1 });
+  const weekEnd = addDays(weekStart, 6);
+  const weekLabel = `${format(weekStart, weekStart.getFullYear() === weekEnd.getFullYear() ? 'MMM d' : 'MMM d, yyyy')} – ${format(weekEnd, 'MMM d')}`;
+  const displayedDays = viewMode === 'week' ? Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)) : [viewDate];
 
   const getInitials = (name: string) => {
     const parts = name.split(' ');
@@ -201,31 +188,43 @@ export const CalendarView: React.FC = () => {
   };
 
   const renderDayGrid = (date: Date) => {
-    const slotHeight = viewMode === 'week' ? SLOT_HEIGHT_WEEK : SLOT_HEIGHT_DAY;
+    const slotHeight = SLOT_HEIGHT_DAY;
     const now = new Date();
     const isToday = isSameDay(date, now);
-    const startHour = showAllHours ? 0 : DEFAULT_START_HOUR;
     const dayClosed = isClosedDay(date, closedDays);
-    // Virtual meetings without a room do not belong to any room column
-    const virtualDayBookings = bookings
-      .filter(b => b.roomId === null && blocksRoom(b.status) && isSameDay(b.startTime, date))
-      .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+    const gridStart = atHour(date, startHour).getTime();
+    const gridEnd = atHour(date, endHour).getTime();
+    const overlaps = (entry: { startTime: Date; endTime: Date }, from: number, to: number) =>
+      entry.startTime.getTime() < to && entry.endTime.getTime() > from;
+    const roomsForDay = filteredRooms.map(room => ({
+      room,
+      bookings: (roomBookings.get(room.id) ?? []).filter(entry => overlaps(entry, gridStart, gridEnd)),
+      blocks: (blocksByRoom.get(room.id) ?? []).filter(entry => overlaps(entry, gridStart, gridEnd)),
+    }));
+    const virtualDayBookings = unfiltered ? (roomBookings.get(null) ?? []).filter(b => isSameDay(b.startTime, date)) : [];
 
     return (
       <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-l-4 border-indigo-500 pl-3">
+        <h2 className="text-base font-semibold text-slate-900">{format(date, 'EEEE, MMMM d')}</h2>
+        <span className="text-xs text-slate-500">{filteredRooms.length} {filteredRooms.length === 1 ? 'room' : 'rooms'}</span>
+      </div>
       {dayClosed && (
         <div className="bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-medium text-slate-600">
           The office is closed on {format(date, 'EEEE')}. Bookings are not available for this day.
         </div>
       )}
-      <div ref={gridRef} className="flex-1 overflow-auto bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col relative min-w-0" style={{ maxHeight: viewMode === 'week' ? 'calc(100vh - 280px)' : 'calc(100vh - 220px)' }}>
+      <div
+        role="region"
+        aria-label={`Room schedule for ${format(date, 'EEEE, MMMM d')}`}
+        tabIndex={0}
+        className="min-w-0 overflow-x-auto bg-white rounded-2xl shadow-sm border border-slate-200"
+      >
+        <div className={timelineStyles.dayGrid} style={{ minWidth: 64 + filteredRooms.length * 150 }}>
         {/* Header Row (Rooms) */}
-        <div className="flex border-b border-slate-200 sticky top-0 bg-white/95 backdrop-blur-md z-20">
+        <div className="flex border-b border-slate-200 bg-white">
           <div className="w-16 flex-shrink-0 p-2 border-r border-slate-200 bg-gradient-to-b from-slate-50 to-slate-100/80 flex flex-col justify-center">
             <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Time</span>
-            {viewMode === 'week' && (
-              <span className="text-[10px] font-bold text-indigo-600 mt-0.5">{format(date, 'EEE d')}</span>
-            )}
           </div>
           {filteredRooms.map(room => {
             const status = getRoomStatus(room, date);
@@ -257,35 +256,33 @@ export const CalendarView: React.FC = () => {
         {/* Time Slots */}
         <div className="flex-1 relative">
           {/* Current time indicator — isolated component, only it re-renders each minute */}
-          {isToday && <CurrentTimeLine startHour={startHour} endHour={DEFAULT_END_HOUR} slotHeight={slotHeight} />}
+          {isToday && <CurrentTimeLine startHour={startHour} endHour={endHour} slotHeight={slotHeight} />}
 
-          {timeSlots.map(hour => (
-            <div key={hour} className="flex border-b border-slate-100/80 last:border-b-0" style={{ height: `${slotHeight}px` }}>
+          {timeSlots.map(hour => {
+            const slotTime = atHour(date, hour);
+            const slotEnd = atHour(date, hour + 1);
+            const slotLabel = `${format(slotTime, 'h:mm a')} – ${format(slotEnd, 'h:mm a')}`;
+            const isPast = slotTime <= now;
+
+            return (
+            <div key={hour} className={`flex ${timelineStyles.hour}`} style={{ height: slotHeight }}>
               <div className="w-16 flex-shrink-0 px-1 py-1 text-right border-r border-slate-200 bg-gradient-to-r from-slate-50/80 to-white flex items-start justify-end">
-                <span className="text-[10px] font-semibold text-slate-400 mt-1">{format(setDateHours(new Date(), hour), 'h a')}</span>
+                <span className="text-[10px] font-semibold text-slate-400 mt-1">{format(slotTime, 'h a')}</span>
               </div>
-              {filteredRooms.map(room => {
-                const booking = getBookingForSlot(room, hour, date);
-                const blockedSlot = getBlockedSlotFor(room, hour, date);
+              {roomsForDay.map(({ room, bookings: scheduled, blocks }) => {
+                const booking = scheduled.some(entry => overlaps(entry, slotTime.getTime(), slotEnd.getTime()));
+                const blockedSlot = blocks.find(entry => overlaps(entry, slotTime.getTime(), slotEnd.getTime()));
                 const blocked = !!blockedSlot;
-                const maintenance = !!blockedSlot && isMaintenanceReason(blockedSlot.reason);
-                const slotTime = setDateHours(date, hour);
-                const isPast = slotTime.getTime() + 3600000 <= Date.now();
-                const slotKey = `${room.id}-${hour}-${format(date, 'yyyy-MM-dd')}`;
-                const isHovered = hoveredSlot === slotKey && !booking && !blocked && !isPast && !dayClosed;
+                const maintenance = blockedSlot && isMaintenanceReason(blockedSlot.reason);
+                const canBook = !booking && !blocked && !isPast && !dayClosed &&
+                  (!settings.maintenanceMode || currentUser.role === UserRole.ADMIN);
 
                 return (
-                  <div                      key={slotKey}                      className={`flex-1 min-w-[150px] border-r border-slate-100/60 last:border-r-0 relative transition-all duration-200
-                      ${dayClosed ? 'bg-slate-100/70 cursor-not-allowed' : ''}
-                      ${isPast && !booking ? 'bg-slate-50/50 cursor-default' : 'cursor-pointer'}
-                      ${blocked && !isPast ? (maintenance ? '' : 'bg-red-50/40') + ' cursor-not-allowed' : ''}
-                      ${!booking && !blocked && !isPast && isHovered ? 'bg-indigo-50/80 ring-1 ring-inset ring-indigo-200' : ''}
-                      ${!booking && !blocked && !isPast && !isHovered ? 'hover:bg-indigo-50/30' : ''}
-                    `}
-                    onClick={() => handleSlotClick(room, hour, date)}
-                    onMouseEnter={() => setHoveredSlot(slotKey)}
-                    onMouseLeave={() => setHoveredSlot(null)}
-                  >
+                  <div key={room.id} className={`flex-1 min-w-[150px] border-r border-slate-100/60 last:border-r-0 relative
+                    ${dayClosed ? 'bg-slate-100/70' : ''}
+                    ${isPast && !booking ? 'bg-slate-50/50' : ''}
+                    ${blocked && !isPast && !maintenance ? 'bg-red-50/40' : ''}
+                  `}>
                     {blocked && !booking && (
                       <div
                         title={blockedSlot!.reason}
@@ -298,41 +295,37 @@ export const CalendarView: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Hover preview tooltip */}
-                    {!booking && !blocked && isHovered && (
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="bg-indigo-600 text-white px-2.5 py-1 rounded-lg shadow-lg text-[10px] font-semibold whitespace-nowrap">
-                          Book {format(setDateHours(date, hour), 'h:mm a')} – {format(setDateHours(date, hour + 1), 'h:mm a')}
-                        </div>
-                      </div>
+                    {canBook && (
+                      <button
+                        type="button"
+                        aria-label={`Book ${room.name}, ${format(date, 'EEEE, MMMM d')} at ${format(slotTime, 'h:mm a')}`}
+                        className="group absolute inset-0 grid place-items-center hover:bg-indigo-50/30 focus-visible:bg-indigo-50/30"
+                        onClick={() => handleSlotClick(room, slotTime)}
+                      >
+                        <span aria-hidden="true" className="invisible rounded-lg bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white group-hover:visible group-focus-visible:visible">
+                          Book {slotLabel}
+                        </span>
+                      </button>
                     )}
                   </div>
                 );
               })}
             </div>
-          ))}
+            );
+          })}
 
           {/* ── Booking blocks overlay ── pixel-perfect positioning relative to grid top */}
           <div className="absolute inset-0 pointer-events-none flex">
             <div className="w-16 flex-shrink-0" />
-            {filteredRooms.map(room => {
-              const gridStartMins = startHour * 60;
-              const gridEndMins = (startHour + timeSlots.length) * 60;
-              const roomDayBookings = bookings.filter(b =>
-                b.roomId === room.id &&
-                blocksRoom(b.status) &&
-                isSameDay(b.startTime, date) &&
-                (b.startTime.getHours() * 60 + b.startTime.getMinutes()) < gridEndMins &&
-                (b.endTime.getHours() * 60 + b.endTime.getMinutes()) > gridStartMins
-              );
+            {roomsForDay.map(({ room, bookings: roomDayBookings }) => {
               return (
                 <div key={room.id} className="flex-1 min-w-[150px] relative">
                   {roomDayBookings.map(booking => {
-                    const bStartMins = booking.startTime.getHours() * 60 + booking.startTime.getMinutes();
-                    const bEndMins = booking.endTime.getHours() * 60 + booking.endTime.getMinutes();
-                    const topPx = ((bStartMins - gridStartMins) / 60) * slotHeight + 2;
-                    const heightPx = Math.max(20, ((bEndMins - bStartMins) / 60) * slotHeight - 4);
-                    const durationMins = bEndMins - bStartMins;
+                    const bStart = Math.max(booking.startTime.getTime(), gridStart);
+                    const bEnd = Math.min(booking.endTime.getTime(), gridEnd);
+                    const durationMins = (bEnd - bStart) / 60000;
+                    const topPx = ((bStart - gridStart) / 3600000) * slotHeight + 2;
+                    const heightPx = Math.max(1, (durationMins / 60) * slotHeight - 4);
                     const isOwn = booking.userId === currentUser.id;
                     const canOpen = isOwn || canViewAllBookings;
                     const showDetails = true; // everyone sees titles (no 'Busy' masking)
@@ -384,9 +377,10 @@ export const CalendarView: React.FC = () => {
           </div>
         </div>
       </div>
+      </div>
 
       {/* Virtual meetings without a room */}
-      <div className="bg-white rounded-2xl shadow-sm border border-violet-200 overflow-hidden">
+      {unfiltered && <div className="bg-white rounded-2xl shadow-sm border border-violet-200 overflow-hidden">
         <div className="px-4 py-2.5 bg-violet-50 border-b border-violet-100 flex items-center gap-2">
           <Video size={14} className="text-violet-600" />
           <h3 className="text-xs font-bold text-violet-800">Virtual meetings</h3>
@@ -414,16 +408,42 @@ export const CalendarView: React.FC = () => {
             })}
           </div>
         )}
-      </div>
+      </div>}
       </>
     );
   };
 
   return (
-    <div className="flex flex-col gap-4 min-w-0 min-h-0">
+    <div className={showNavigator ? 'grid min-w-0 items-start gap-4 xl:grid-cols-[14.5rem_minmax(0,1fr)]' : 'min-w-0'}>
+      {showNavigator && <aside className="hidden xl:block"><CalendarMonth date={viewDate} weekView={viewMode === 'week'} onSelect={setViewDate} /></aside>}
+      <div className="flex min-w-0 flex-col gap-4">
       {/* Controls */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
+          {/* Date Navigation */}
+          <div className="flex items-center gap-1 bg-slate-50 rounded-xl border border-slate-200 px-1 py-0.5">
+            <button type="button" aria-label={viewMode === 'week' ? 'Previous week' : 'Previous day'} onClick={handlePreviousDay} className="p-2 hover:bg-white rounded-lg transition-colors">
+              <ChevronLeft size={16} className="text-slate-500" />
+            </button>
+            <button onClick={handleToday} className="px-2.5 py-1.5 text-xs font-bold text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors">
+              Today
+            </button>
+            <div aria-live="polite" className="text-center min-w-[120px] px-2">
+              <span className="block font-bold text-slate-900 text-sm">
+                {viewMode === 'week' ? weekLabel : format(viewDate, 'EEEE')}
+              </span>
+              <span className="block text-[10px] text-slate-500 font-medium">
+                {viewMode === 'week' ? format(weekEnd, 'yyyy') : format(viewDate, 'MMM d, yyyy')}
+              </span>
+            </div>
+            <button type="button" aria-label={viewMode === 'week' ? 'Next week' : 'Next day'} onClick={handleNextDay} className="p-2 hover:bg-white rounded-lg transition-colors">
+              <ChevronRight size={16} className="text-slate-500" />
+            </button>
+          </div>
+          {showNavigator && <div className="min-w-[8rem] xl:hidden">
+            <DatePicker value={format(viewDate, 'yyyy-MM-dd')} onChange={value => setViewDate(new Date(value + 'T00:00:00'))} size="sm" />
+          </div>}
+
           {/* Search */}
           <div className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -431,17 +451,17 @@ export const CalendarView: React.FC = () => {
               type="text"
               placeholder="Search rooms..."
               value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
+              onChange={e => { setSearchQuery(e.target.value); setSelectedRoom(''); }}
               className="pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none w-44 bg-slate-50 hover:bg-white transition-colors"
             />
           </div>
 
           {/* Block Filter */}
-          <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-xl">
+          <div className="flex flex-wrap items-center gap-0.5 bg-slate-100 p-0.5 rounded-xl">
             {['ALL', ...roomBlocks.filter(b => b.active).map(b => b.name)].map(block => (
               <button
                 key={block}
-                onClick={() => setSelectedBlock(block)}
+                onClick={() => { setSelectedBlock(block); setSelectedRoom(''); }}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${
                   selectedBlock === block
                     ? 'bg-white text-slate-900 shadow-sm'
@@ -453,15 +473,23 @@ export const CalendarView: React.FC = () => {
             ))}
           </div>
 
+          {matchingRooms.length > 0 && <select aria-label="Filter by room" value={selectedRoom} onChange={event => setSelectedRoom(event.target.value)}
+            className="max-w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700">
+            <option value="">Any matching room</option>
+            {matchingRooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+          </select>}
+
           {/* View Mode Toggle */}
           <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-xl">
             <button
+              aria-pressed={viewMode === 'day'}
               onClick={() => setViewMode('day')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${viewMode === 'day' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
               <LayoutList size={12} /> Day
             </button>
             <button
+              aria-pressed={viewMode === 'week'}
               onClick={() => setViewMode('week')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 ${viewMode === 'week' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
@@ -470,104 +498,80 @@ export const CalendarView: React.FC = () => {
           </div>
 
           {/* Show/Hide Hours */}
-          <button
-            onClick={() => { setShowAllHours(!showAllHours); didAutoScroll.current = false; }}
+          {isCompact === false && <button
+            type="button"
+            onClick={() => setShowAllHours(value => !value)}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors"
           >
             {showAllHours ? <EyeOff size={12} /> : <Eye size={12} />}
             {showAllHours ? 'Core hours' : '24 hours'}
-          </button>
+          </button>}
 
-          {/* Date Navigation */}
-          <div className="flex items-center gap-1 ml-auto bg-slate-50 rounded-xl border border-slate-200 px-1 py-0.5">
-            <button onClick={handlePreviousDay} className="p-2 hover:bg-white rounded-lg transition-colors">
-              <ChevronLeft size={16} className="text-slate-500" />
-            </button>
-            <button onClick={handleToday} className="px-2.5 py-1.5 text-xs font-bold text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors">
-              Today
-            </button>
-            <div className="text-center min-w-[120px] px-2">
-              <span className="block font-bold text-slate-900 text-sm">{format(viewDate, 'EEEE')}</span>
-              <span className="block text-[10px] text-slate-400 font-medium">{format(viewDate, 'MMM do, yyyy')}</span>
-            </div>
-            <button onClick={handleNextDay} className="p-2 hover:bg-white rounded-lg transition-colors">
-              <ChevronRight size={16} className="text-slate-500" />
-            </button>
-          </div>
+
         </div>
       </div>
 
       {/* Calendar Grid(s) */}
 
-      {/* ── Mobile: simplified booking list (hidden on md+) ── */}
-      <div className="md:hidden bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-100 bg-slate-50">
-          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Schedule</p>
-          <p className="text-sm font-bold text-slate-900">{format(viewDate, 'EEEE, MMMM d')}</p>
-        </div>
-        {(() => {
-          const dayBookings = bookings
-            .filter(b => blocksRoom(b.status) && isSameDay(b.startTime, viewDate))
-            .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
-          if (dayBookings.length === 0) {
-            return (
-              <div className="py-10 text-center">
-                <CalendarDays size={28} className="text-slate-300 mx-auto mb-2" />
-                <p className="text-sm text-slate-400">No bookings for this day</p>
-              </div>
-            );
-          }
-          return (
-            <div className="divide-y divide-slate-100">
-              {dayBookings.map(b => {
-                const room = b.roomId ? rooms.find(r => r.id === b.roomId) : undefined;
-                const isOwn = b.userId === currentUser.id;
-                return (
-                  <div
-                    key={b.id}
-                    className={`px-4 py-3 flex items-start gap-3 cursor-pointer active:bg-slate-50 ${isOwn ? 'bg-indigo-50/30' : ''}`}
-                    onClick={() => (isOwn || canViewAllBookings) ? setDetailBooking(b) : undefined}
-                  >
-                    <div className="w-1 self-stretch rounded-full flex-shrink-0 mt-0.5 bg-indigo-400" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 truncate">{b.title}</p>
-                      <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
-                        <Clock size={11} /> {format(b.startTime, 'h:mm a')} – {format(b.endTime, 'h:mm a')}
-                      </p>
-                      <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
-                        <MapPin size={11} /> {roomLabel(room, b.roomId)}
-                      </p>
-                      <div className="mt-1"><MeetingModeBadge mode={b.meetingMode} /></div>
-                    </div>
-                    {isOwn && (
-                      <span className="text-[10px] px-1.5 py-0.5 bg-indigo-100 text-indigo-600 rounded font-semibold flex-shrink-0">Mine</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })()}
-      </div>
+      {isCompact === true && displayedDays.map(day => {
+        const dayStart = atHour(day, 0);
+        const dayEnd = atHour(day, 24);
+        const dayBookings = visibleBookings.filter(booking => booking.startTime < dayEnd && booking.endTime > dayStart)
+          .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
-      {/* ── Desktop: full calendar grid (hidden on mobile) ── */}
-      <div className="hidden md:contents">
-        {viewMode === 'day' ? (
-          renderDayGrid(viewDate)
-        ) : (
-          <div className="flex-1 overflow-auto space-y-4">
-            {weekDays.map(day => (
-              <div key={day.toISOString()}>
-                <h3 className="text-xs font-bold text-slate-600 mb-1.5 flex items-center gap-2 px-1">
-                  {format(day, 'EEEE, MMM d')}
-                  {isSameDay(day, new Date()) && <span className="text-[10px] text-white bg-indigo-600 px-2 py-0.5 rounded-full font-bold">Today</span>}
-                </h3>
-                {renderDayGrid(day)}
+        return (
+          <section key={dayStart.toISOString()} className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <h3 className="px-4 py-3 border-b border-slate-100 bg-slate-50 text-sm font-bold text-slate-900">
+              {format(day, 'EEEE, MMMM d')}
+            </h3>
+            {dayBookings.length === 0 ? (
+              <p className="px-4 py-5 text-sm text-slate-500">
+                {isClosedDay(day, closedDays) ? 'Office closed' : 'No bookings for this day'}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {dayBookings.map(booking => {
+                  const room = filteredRooms.find(item => item.id === booking.roomId);
+                  const isOwn = booking.userId === currentUser.id;
+                  const canOpen = isOwn || canViewAllBookings;
+                  const content = (
+                    <>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-slate-900">{booking.title}</span>
+                        <span className="block text-xs text-slate-500">
+                          {format(booking.startTime, 'h:mm a')} – {format(booking.endTime, 'h:mm a')} · {roomLabel(room, booking.roomId)}
+                        </span>
+                      </span>
+                      <MeetingModeBadge mode={booking.meetingMode} />
+                    </>
+                  );
+                  const rowClass = 'flex w-full items-center gap-3 px-4 py-3 text-left';
+                  return canOpen ? (
+                    <button key={booking.id} type="button" className={rowClass} onClick={() => setDetailBooking(booking)}>{content}</button>
+                  ) : (
+                    <div key={booking.id} className={rowClass}>{content}</div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            )}
+          </section>
+        );
+      })}
+
+      {isCompact === false && (viewMode === 'day' ? renderDayGrid(viewDate) : <CalendarWeekGrid
+        dates={displayedDays}
+        hours={timeSlots}
+        rooms={filteredRooms}
+        bookings={visibleBookings}
+        blockedSlots={filteredRooms.flatMap(room => blocksByRoom.get(room.id) ?? [])}
+        isClosed={date => isClosedDay(date, closedDays)}
+        canBook={!settings.maintenanceMode || currentUser.role === UserRole.ADMIN}
+        canOpenBooking={booking => canViewAllBookings || booking.userId === currentUser.id}
+        onBook={handleSlotClick}
+        onOpenBooking={setDetailBooking}
+        onOpenDay={date => { setViewDate(date); setViewMode('day'); }}
+        renderNow={slotHeight => <CurrentTimeLine startHour={startHour} endHour={endHour} slotHeight={slotHeight} showLabel={false} />}
+      />)}
 
       {isModalOpen && selectedSlot && createPortal(
         <BookingModal
@@ -584,6 +588,7 @@ export const CalendarView: React.FC = () => {
         <BookingDetail isOpen={!!detailBooking} onClose={() => setDetailBooking(null)} booking={detailBooking} />,
         document.body
       )}
+      </div>
     </div>
   );
 };
