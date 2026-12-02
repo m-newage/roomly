@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     # Required: no default, so the API refuses to start without a real secret.
     jwt_secret: str
     jwt_expires_minutes: int = 480
+    status_details: bool = False  # STATUS_DETAILS=true shows PID, Python version and the route list on the status page
+    smtp_encryption_key: str = ""  # optional; defaults to a key derived from jwt_secret
     cors_origins: str = "http://localhost:3000"
     # IANA zone used for working-day rules. The office works Monday to Saturday, 09:00-19:00.
     default_timezone: str = "Asia/Kolkata"

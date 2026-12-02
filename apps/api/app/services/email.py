@@ -19,7 +19,7 @@ MASK = "********"
 
 
 def _fernet() -> Fernet:
-    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.jwt_secret.encode()).digest()))
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256((settings.smtp_encryption_key or settings.jwt_secret).encode()).digest()))
 
 
 def encrypt(value: str) -> str:
@@ -30,6 +30,7 @@ def decrypt(value: str) -> str:
     try:
         return _fernet().decrypt(value.encode()).decode()
     except InvalidToken:
+        log.error("Cannot decrypt the stored SMTP password (was JWT_SECRET/SMTP_ENCRYPTION_KEY changed?). Re-enter it in Admin > SMTP.")
         return ""
 
 

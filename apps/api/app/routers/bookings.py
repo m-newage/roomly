@@ -499,9 +499,10 @@ async def set_it_status(booking_id: str, body: ITStatusIn, actor: CurrentUser, r
 
 
 @router.patch("/{booking_id}/it-archive", dependencies=[IT_STAFF])
-async def archive_it(booking_id: str, body: ArchiveIn, session: Session):
+async def archive_it(booking_id: str, body: ArchiveIn, actor: CurrentUser, request: Request, session: Session):
     booking = await _load(session, booking_id)
     booking.it_archived = body.archived
+    audit(session, actor, "IT_STATUS_CHANGED", f'{"Archived" if body.archived else "Unarchived"} IT task for "{booking.title}"', client_ip(request))
     await session.commit()
     return booking_out(await _load(session, booking_id))
 
@@ -529,7 +530,7 @@ async def cancel_series(recurrence_id: str, body: SeriesCancelIn, actor: Current
             if sr.status not in OPEN_SERVICE:
                 sr.status = ServiceStatus.CANCELLED
     audit(session, actor, "BOOKING_CANCELLED",
-          f'Cancelled {"remaining future occurrences of" if body.from_now else "entire"} recurring series "{items[0].title}" ({len(items)} occurrences)',
+          f'Cancelled {"remaining future occurrences of" if body.from_now else "entire"} recurring series "{items[0].title}" ({len(items)} occurrences: {", ".join(b.id for b in items)})',
           client_ip(request))
     await session.commit()
     tz = rules.local_tz(await get_portal(session))
