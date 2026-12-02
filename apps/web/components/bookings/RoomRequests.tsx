@@ -62,7 +62,7 @@ export const RoomRequests: React.FC = () => {
     <div className="p-6 lg:p-8 space-y-5 max-w-5xl">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Room Requests</h1>
-        <p className="text-sm text-slate-500 mt-1">Employees' room requests. A room is reserved only after approval.</p>
+        <p className="text-sm text-slate-500 mt-1">Employees&apos; room requests. A room is reserved only after approval.</p>
       </div>
 
       <div className="flex gap-1 bg-slate-100 p-0.5 rounded-xl w-fit">

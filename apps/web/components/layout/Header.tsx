@@ -1,13 +1,13 @@
 'use client';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Bell, X, Check, Menu, Sun, Moon } from 'lucide-react';
+import { Bell, Menu, Sun, Moon } from 'lucide-react';
 import { format } from 'date-fns';
 
 interface HeaderProps {
   onToggleSidebar?: () => void;
   darkMode?: boolean;
-  onToggleDarkMode?: () => void;
+  onToggleDarkMode?: (origin?: { x: number; y: number }) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, darkMode, onToggleDarkMode }) => {
@@ -59,8 +59,8 @@ export const Header: React.FC<HeaderProps> = ({ onToggleSidebar, darkMode, onTog
       <div className="flex items-center gap-4">
         {/* Dark mode toggle */}
         <button
-          onClick={onToggleDarkMode}
-          title={darkMode ? 'Switch to day mode' : 'Switch to night mode'}
+          onClick={e => { const r = e.currentTarget.getBoundingClientRect(); onToggleDarkMode?.({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); }}
+          title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
           className="p-2 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-50 transition-colors"
         >
           {darkMode ? <Sun size={18} /> : <Moon size={18} />}

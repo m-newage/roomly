@@ -1,8 +1,8 @@
 'use client';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { format, differenceInMinutes } from 'date-fns';
-import { Clock, MapPin, XCircle, Video, Edit2, Eye, Search, Filter, Copy, RefreshCw, Repeat, Clipboard } from 'lucide-react';
+import { format } from 'date-fns';
+import { Clock, MapPin, XCircle, Video, Edit2, Search, Copy, RefreshCw, Repeat, Clipboard } from 'lucide-react';
 import { Booking, BookingStatus} from '../../types';
 import { BookingDetail } from './BookingDetail';
 import { BookingModal } from '../modals/BookingModal';
@@ -16,7 +16,7 @@ import { isValidUrl } from '../../utils/url';
 const PAGE_SIZE = 6;
 
 export const MyBookings: React.FC = () => {
-  const { bookings, currentUser, rooms, updateBookingStatus, cancelBookingSeries, addNotification } = useApp();
+  const { bookings, currentUser, rooms, updateBookingStatus, cancelBookingSeries } = useApp();
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'upcoming' | 'past' | 'cancelled'>('all');
@@ -385,7 +385,7 @@ export const MyBookings: React.FC = () => {
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md mx-4 p-6">
             <h2 className="text-lg font-bold text-slate-900 mb-1">Cancel Recurring Booking</h2>
             <p className="text-sm text-slate-500 mb-5">
-              <strong>"{cancelTarget.title}"</strong> is part of a recurring series. What would you like to cancel?
+              <strong>&quot;{cancelTarget.title}&quot;</strong> is part of a recurring series. What would you like to cancel?
             </p>
             <div className="flex flex-col gap-3">
               {/* Only show "this occurrence" option if it's an upcoming booking */}

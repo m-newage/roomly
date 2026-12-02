@@ -2,7 +2,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ManagedUser, UserRole } from '../../types';
-import { Users, Plus, Pencil, Trash2, Search, X, UserCheck, UserX, Save, Mail, Building2, Network, Award, ChevronLeft, ChevronRight, KeyRound } from 'lucide-react';
+import { Users, Plus, Pencil, Trash2, Search, X, UserCheck, UserX, Mail, Building2, Network, Award, ChevronLeft, ChevronRight, KeyRound } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
@@ -12,7 +12,7 @@ import { Card, CardBody } from '../ui/Card';
 import { usersApi } from '../../services/api';
 
 export const UserManagement: React.FC = () => {
-  const { managedUsers, companies, departments, designations, addManagedUser, updateManagedUser, deleteManagedUser } = useApp();
+  const { managedUsers, companies, departments, designations, addManagedUser, deleteManagedUser } = useApp();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   
@@ -45,21 +45,13 @@ export const UserManagement: React.FC = () => {
   const paged = filtered.slice((safePage - 1) * perPage, safePage * perPage);
 
   const newCompanyDepts = useMemo(() => departments.filter(d => newUser.companyId && d.companyIds.includes(newUser.companyId) && d.active), [departments, newUser.companyId]);
-  const editCompanyDepts = useMemo(() => departments.filter(d => editingUser?.companyId && d.companyIds.includes(editingUser.companyId) && d.active), [departments, editingUser?.companyId]);
   const newCompanyDesigs = useMemo(() => designations.filter(d => newUser.companyId && d.companyIds.includes(newUser.companyId) && d.active), [designations, newUser.companyId]);
-  const editCompanyDesigs = useMemo(() => designations.filter(d => editingUser?.companyId && d.companyIds.includes(editingUser.companyId) && d.active), [designations, editingUser?.companyId]);
 
   const handleAddUser = () => {
     if (!newUser.name || !newUser.domainId || !newUser.email) return;
     addManagedUser(newUser);
     setNewUser(emptyForm);
     setShowAddUser(false);
-  };
-
-  const handleSaveUser = () => {
-    if (!editingUser || !editingUser.name || !editingUser.domainId || !editingUser.email) return;
-    updateManagedUser(editingUser);
-    setEditingUser(null);
   };
 
   const getCompanyName = (id: string | undefined) => companies.find(c => c.id === id)?.name || '—';

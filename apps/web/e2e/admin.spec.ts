@@ -20,7 +20,7 @@ test.describe('signed-in admin', () => {
     const page = await browser.newPage({ baseURL });
     try {
       await page.goto('/');
-      await page.getByRole('button', { name: 'Switch to night mode' }).click();
+      await page.getByRole('button', { name: 'Switch to dark mode' }).click();
       await page.getByLabel('Login ID').fill(loginId);
       await page.getByLabel('Password', { exact: true }).fill(password);
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -210,7 +210,7 @@ test.describe('signed-in admin', () => {
 
   test('mobile routes scroll vertically without horizontal page overflow in night mode', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: 'Switch to night mode' }).click();
+    await page.getByRole('button', { name: 'Switch to dark mode' }).click();
     for (const path of ['/', '/calendar', '/my-bookings', '/all-bookings', '/room-requests', '/it-tasks', '/admin-services', '/reports', '/admin']) {
       await page.goto(path);
       const main = page.getByRole('main');
@@ -324,7 +324,7 @@ test.describe('signed-in admin', () => {
     await page.clock.setFixedTime(new Date('2026-12-02T10:00:00+05:30'));
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/calendar');
-    await page.getByRole('button', { name: 'Switch to night mode' }).click();
+    await page.getByRole('button', { name: 'Switch to dark mode' }).click();
     await page.getByRole('button', { name: 'Week', exact: true }).click();
     const wednesday = page.getByRole('group', { name: 'Wednesday, December 2' });
     const birchRoom = wednesday.getByRole('group', { name: 'Birch', exact: true });

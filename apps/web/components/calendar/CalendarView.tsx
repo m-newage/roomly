@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { Room, Booking, BookingStatus, UserRole, blocksRoom } from '../../types';
 import { format, addDays, isSameDay, startOfWeek } from 'date-fns';
-import { ChevronLeft, ChevronRight, MapPin, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff, Wrench, Video } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff, Wrench, Video } from 'lucide-react';
 import { isMaintenanceReason } from '../../utils/blockedSlots';
 import { BookingModal } from '../modals/BookingModal';
 import { BookingDetail } from '../bookings/BookingDetail';

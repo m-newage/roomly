@@ -2,8 +2,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { format, differenceInMinutes, isBefore } from 'date-fns';
-import { ServiceCategory, ServiceStatus, ServiceRequest, SERVICE_CATEGORY_LABELS, Booking } from '../../types';
-import { Coffee, Package, Monitor, PlayCircle, Check, XCircle, AlertTriangle, CheckCircle2, Loader2, ListTodo, Search, Clock, Building2, User, Users, CalendarClock, MapPin, FileText, ArchiveRestore } from 'lucide-react';
+import { ServiceCategory, ServiceStatus, ServiceRequest, SERVICE_CATEGORY_LABELS } from '../../types';
+import { Coffee, Package, Monitor, PlayCircle, Check, XCircle, AlertTriangle, CheckCircle2, Loader2, ListTodo, Search, Building2, User, Users, CalendarClock, MapPin, FileText, ArchiveRestore } from 'lucide-react';
 import { Pagination } from '../common/Pagination';
 
 const PAGE_SIZE = 6;
@@ -253,7 +253,6 @@ export const AdminServices: React.FC = () => {
           const aggStatus = group.aggregateStatus;
           const isPending = aggStatus === ServiceStatus.PENDING;
           const isInProgress = aggStatus === ServiceStatus.IN_PROGRESS;
-          const isCompleted = aggStatus === ServiceStatus.COMPLETED;
           const isCancelled = aggStatus === ServiceStatus.CANCELLED;
           const isUrgent = isPending && isBefore(group.startTime, new Date(Date.now() + 3600000));
           const allDone = group.requests.every(r => r.status === ServiceStatus.COMPLETED || r.status === ServiceStatus.CANCELLED);

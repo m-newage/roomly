@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import { X, Calendar, AlertTriangle } from 'lucide-react';
-import { format, differenceInMinutes } from 'date-fns';
+import { format } from 'date-fns';
 import { Booking } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { DatePicker } from '../shared/DatePicker';

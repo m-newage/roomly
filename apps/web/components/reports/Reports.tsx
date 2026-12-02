@@ -393,7 +393,7 @@ export const Reports: React.FC = () => {
               )}
             </div>
             <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
-              <h3 className="text-lg font-bold text-slate-900 mb-1">This Week's Activity</h3>
+              <h3 className="text-lg font-bold text-slate-900 mb-1">This Week&apos;s Activity</h3>
               <p className="text-xs text-slate-500 mb-4">Bookings per day this week</p>
               <div className="h-56">
                 <ResponsiveContainer width="100%" height="100%">
@@ -687,7 +687,7 @@ export const Reports: React.FC = () => {
               </div>
             </PSection>
 
-            <PSection title="This Week's Activity" sub="Bookings per day (current week)">
+            <PSection title="This Week&apos;s Activity" sub="Bookings per day (current week)">
               <div className="space-y-1.5">
                 {dayUsage.map((d, i) => (
                   <div key={i} className="flex items-center gap-2">

@@ -46,12 +46,12 @@ export const authApi = {
 export const roomsApi = {
   getAll: () => request<any[]>('/rooms'),
   getById: (id: string) => request<any>(`/rooms/${encodeURIComponent(id)}`),
-  create: (room: any, userId: string, userName: string) =>
-    request('/rooms', { method: 'POST', body: JSON.stringify({ ...room, userId, userName }) }),
-  update: (id: string, room: any, userId: string, userName: string) =>
-    request(`/rooms/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ ...room, userId, userName }) }),
-  delete: (id: string, userId: string, userName: string) =>
-    request(`/rooms/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ userId, userName }) }),
+  create: (room: any) =>
+    request('/rooms', { method: 'POST', body: JSON.stringify(room) }),
+  update: (id: string, room: any) =>
+    request(`/rooms/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(room) }),
+  delete: (id: string) =>
+    request(`/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 // ─── Bookings ────────────────────────────────────────────
@@ -73,14 +73,14 @@ export const bookingsApi = {
     request(`/bookings/${encodeURIComponent(id)}/send-confirmation`, { method: 'POST' }),
   update: (id: string, updates: any) =>
     request(`/bookings/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(updates) }),
-  updateStatus: (id: string, status: string, userId: string, userName: string, cancellationReason?: string) =>
-    request(`/bookings/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ status, userId, userName, cancellationReason }) }),
-  updateITStatus: (id: string, status: string, generatedLink: string | undefined, meetingNumber: string | undefined, meetingPassword: string | undefined, userId: string, userName: string) =>
-    request(`/bookings/${encodeURIComponent(id)}/it-status`, { method: 'PATCH', body: JSON.stringify({ status, generatedLink, meetingNumber, meetingPassword, userId, userName }) }),
+  updateStatus: (id: string, status: string, cancellationReason?: string) =>
+    request(`/bookings/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify({ status, cancellationReason }) }),
+  updateITStatus: (id: string, status: string, generatedLink: string | undefined, meetingNumber: string | undefined, meetingPassword: string | undefined) =>
+    request(`/bookings/${encodeURIComponent(id)}/it-status`, { method: 'PATCH', body: JSON.stringify({ status, generatedLink, meetingNumber, meetingPassword }) }),
   archiveIT: (id: string, archived: boolean) =>
     request(`/bookings/${encodeURIComponent(id)}/it-archive`, { method: 'PATCH', body: JSON.stringify({ archived }) }),
-  cancelSeries: (recurrenceId: string, userId: string, userName: string, fromNow?: boolean, cancellationReason?: string) =>
-    request<{ cancelled: number; ids: string[] }>(`/bookings/series/${encodeURIComponent(recurrenceId)}/cancel`, { method: 'PATCH', body: JSON.stringify({ userId, userName, fromNow: fromNow ?? false, cancellationReason }) }),
+  cancelSeries: (recurrenceId: string, fromNow?: boolean, cancellationReason?: string) =>
+    request<{ cancelled: number; ids: string[] }>(`/bookings/series/${encodeURIComponent(recurrenceId)}/cancel`, { method: 'PATCH', body: JSON.stringify({ fromNow: fromNow ?? false, cancellationReason }) }),
   checkConflict: (roomId: string, startTime: string, endTime: string, excludeBookingId?: string) => {
     const qs = new URLSearchParams({ roomId, startTime, endTime });
     if (excludeBookingId) qs.set('excludeBookingId', excludeBookingId);
@@ -92,10 +92,10 @@ export const bookingsApi = {
 export const usersApi = {
   getAll: () => request<any[]>('/users'),
   getById: (id: string) => request<any>(`/users/${encodeURIComponent(id)}`),
-  create: (user: any, currentUserId: string, currentUserName: string) =>
-    request('/users', { method: 'POST', body: JSON.stringify({ ...user, currentUserId, currentUserName }) }),
-  update: (id: string, user: any, currentUserId: string, currentUserName: string) =>
-    request(`/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ ...user, currentUserId, currentUserName }) }),
+  create: (user: any) =>
+    request('/users', { method: 'POST', body: JSON.stringify(user) }),
+  update: (id: string, user: any) =>
+    request(`/users/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(user) }),
   delete: (id: string) =>
     request(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   resetPassword: (id: string, newPassword: string) =>
@@ -107,12 +107,12 @@ export const usersApi = {
 // ─── Companies ───────────────────────────────────────────
 export const companiesApi = {
   getAll: () => request<any[]>('/companies'),
-  create: (company: any, userId: string, userName: string) =>
-    request('/companies', { method: 'POST', body: JSON.stringify({ ...company, userId, userName }) }),
-  update: (id: string, company: any, userId: string, userName: string) =>
-    request(`/companies/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ ...company, userId, userName }) }),
-  delete: (id: string, userId: string, userName: string) =>
-    request(`/companies/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ userId, userName }) }),
+  create: (company: any) =>
+    request('/companies', { method: 'POST', body: JSON.stringify(company) }),
+  update: (id: string, company: any) =>
+    request(`/companies/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(company) }),
+  delete: (id: string) =>
+    request(`/companies/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 // ─── Departments ─────────────────────────────────────────
@@ -121,12 +121,12 @@ export const departmentsApi = {
     const q = companyId ? `?companyId=${encodeURIComponent(companyId)}` : '';
     return request<any[]>(`/departments${q}`);
   },
-  create: (dept: any, userId: string, userName: string) =>
-    request('/departments', { method: 'POST', body: JSON.stringify({ ...dept, userId, userName }) }),
-  update: (id: string, dept: any, userId: string, userName: string) =>
-    request(`/departments/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ ...dept, userId, userName }) }),
-  delete: (id: string, userId: string, userName: string) =>
-    request(`/departments/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ userId, userName }) }),
+  create: (dept: any) =>
+    request('/departments', { method: 'POST', body: JSON.stringify(dept) }),
+  update: (id: string, dept: any) =>
+    request(`/departments/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(dept) }),
+  delete: (id: string) =>
+    request(`/departments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 // ─── Designations ────────────────────────────────────────
@@ -135,12 +135,12 @@ export const designationsApi = {
     const q = companyId ? `?companyId=${encodeURIComponent(companyId)}` : '';
     return request<any[]>(`/designations${q}`);
   },
-  create: (desig: any, userId: string, userName: string) =>
-    request('/designations', { method: 'POST', body: JSON.stringify({ ...desig, userId, userName }) }),
-  update: (id: string, desig: any, userId: string, userName: string) =>
-    request(`/designations/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ ...desig, userId, userName }) }),
-  delete: (id: string, userId: string, userName: string) =>
-    request(`/designations/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ userId, userName }) }),
+  create: (desig: any) =>
+    request('/designations', { method: 'POST', body: JSON.stringify(desig) }),
+  update: (id: string, desig: any) =>
+    request(`/designations/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(desig) }),
+  delete: (id: string) =>
+    request(`/designations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 // ─── Blocks ──────────────────────────────────────────────
@@ -171,10 +171,10 @@ export const blockedSlotsApi = {
     const q = roomId ? `?roomId=${encodeURIComponent(roomId)}` : '';
     return request<any[]>(`/blocked-slots${q}`);
   },
-  create: (slot: any, userId: string, userName: string) =>
-    request('/blocked-slots', { method: 'POST', body: JSON.stringify({ ...slot, userId, userName }) }),
-  delete: (id: string, userId: string, userName: string) =>
-    request(`/blocked-slots/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ userId, userName }) }),
+  create: (slot: any) =>
+    request('/blocked-slots', { method: 'POST', body: JSON.stringify(slot) }),
+  delete: (id: string) =>
+    request(`/blocked-slots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 // ─── Audit ───────────────────────────────────────────────
@@ -191,11 +191,11 @@ export const auditApi = {
 // ─── Settings ────────────────────────────────────────────
 export const settingsApi = {
   getPortal: () => request<any>('/settings/portal'),
-  updatePortal: (settings: any, userId: string, userName: string) =>
-    request('/settings/portal', { method: 'PUT', body: JSON.stringify({ ...settings, userId, userName }) }),
+  updatePortal: (settings: any) =>
+    request('/settings/portal', { method: 'PUT', body: JSON.stringify(settings) }),
   getSmtp: () => request<any>('/settings/smtp'),
-  updateSmtp: (settings: any, userId: string, userName: string) =>
-    request('/settings/smtp', { method: 'PUT', body: JSON.stringify({ ...settings, userId, userName }) }),
+  updateSmtp: (settings: any) =>
+    request('/settings/smtp', { method: 'PUT', body: JSON.stringify(settings) }),
   testSmtp: (settings: any, recipientEmail: string) =>
     request<{ success: boolean; message: string }>('/settings/smtp/test', { method: 'POST', body: JSON.stringify({ ...settings, recipientEmail }) }),
   getDatabase: () => request<any>('/settings/database'),

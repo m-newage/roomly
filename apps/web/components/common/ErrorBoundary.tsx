@@ -10,24 +10,19 @@ interface ErrorBoundaryState {
   error?: Error;
 }
 
-// @ts-ignore - Class component for error boundary
-export class ErrorBoundary extends React.Component {
-  constructor(props: ErrorBoundaryProps) {
-    super(props);
-    (this as any).state = { hasError: false } as ErrorBoundaryState;
-  }
+export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, errorInfo: any) {
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.error('ErrorBoundary caught:', error, errorInfo);
   }
 
   render() {
-    const state = (this as any).state as ErrorBoundaryState;
-    const props = (this as any).props as ErrorBoundaryProps;
+    const { state, props } = this;
 
     if (state.hasError) {
       return (
@@ -39,7 +34,7 @@ export class ErrorBoundary extends React.Component {
             <h2 className="text-xl font-bold text-slate-900 mb-2">Something went wrong</h2>
             <p className="text-slate-500 text-sm mb-4">{state.error?.message}</p>
             <button
-              onClick={() => (this as any).setState({ hasError: false, error: undefined })}
+              onClick={() => this.setState({ hasError: false, error: undefined })}
               className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-medium"
             >
               Try Again
