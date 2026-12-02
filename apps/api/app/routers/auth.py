@@ -68,6 +68,8 @@ async def login(body: LoginIn, request: Request, session: Session):
         verify_password(body.password, _DUMMY_HASH)
         raise HTTPException(401, "Invalid credentials")
     if not verify_password(body.password, user.password_hash):
+        audit(session, user, "LOGIN_FAILED", f"Wrong password for {user.domain_id}", ip)
+        await session.commit()
         raise HTTPException(401, "Invalid credentials")
     if not user.active:
         raise HTTPException(403, "Account is deactivated. Please contact your administrator.")

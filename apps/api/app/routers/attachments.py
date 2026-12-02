@@ -29,6 +29,32 @@ def _dir() -> Path:
     return d
 
 
+_MAGIC = {
+    "application/pdf": (b"%PDF",),
+    "image/png": (b"\x89PNG",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF8",),
+    "image/webp": (b"RIFF",),
+    # Office files are zip containers (docx/xlsx/pptx) or OLE2 (doc/xls/ppt)
+    "application/zip": (b"PK\x03\x04",),
+}
+_ZIP_OFFICE = ("openxmlformats", "opendocument")
+_OLE = ("msword", "ms-excel", "ms-powerpoint")
+
+
+def _sniff_ok(mime: str | None, head: bytes) -> bool:
+    """Reject files whose first bytes contradict the declared type. Types with no signature (text, csv) must be printable."""
+    mime = mime or ""
+    if mime in _MAGIC:
+        return head.startswith(_MAGIC[mime])
+    if any(t in mime for t in _ZIP_OFFICE):
+        return head.startswith(b"PK\x03\x04")
+    if any(t in mime for t in _OLE):
+        return head.startswith(b"\xd0\xcf\x11\xe0") or head.startswith(b"PK\x03\x04")
+    if mime.startswith("text/"):
+        return b"\x00" not in head and not head.lstrip().lower().startswith((b"<html", b"<!doctype", b"<script", b"<svg"))
+    return True
+
 @router.post("/bookings/{booking_id}/attachments", status_code=201)
 async def upload(booking_id: str, files: list[UploadFile], actor: CurrentUser, session: Session):
     booking = await session.get(Booking, booking_id)
@@ -42,6 +68,12 @@ async def upload(booking_id: str, files: list[UploadFile], actor: CurrentUser, s
     for f in files:
         if f.content_type not in ALLOWED:
             raise HTTPException(400, f"File type not allowed: {f.content_type}")
+
+    for f in files:
+        head = await f.read(16)
+        await f.seek(0)
+        if not _sniff_ok(f.content_type, head):
+            raise HTTPException(400, f"File content does not match its type ({f.content_type})")
 
     saved: list[tuple[Path, BookingAttachment]] = []
     try:

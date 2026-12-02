@@ -84,13 +84,14 @@ async def update_user(user_id: str, body: UserPatch, actor: CurrentUser, request
     data = body.model_dump(exclude_unset=True)
     if user.id == actor.id and (data.get("active") is False or data.get("role", actor.role) != UserRole.ADMIN):
         raise HTTPException(400, "You cannot deactivate or demote your own account")
+    old_role, old_active = user.role, user.active
     if "role" in data and data["role"] != user.role:
         user.manual_role = True
     if "domain_id" in data:
         data["domain_id"] = data["domain_id"].strip().lower()
     for k, v in data.items():
         setattr(user, k, v)
-    audit(session, actor, "USER_UPDATED", f'Updated user "{user.name}" — Role: {user.role.value}, Active: {user.active}', client_ip(request))
+    audit(session, actor, "USER_UPDATED", f'Updated user "{user.name}" — Role: {old_role.value} -> {user.role.value}, Active: {old_active} -> {user.active}', client_ip(request))
     try:
         await session.commit()
     except IntegrityError:

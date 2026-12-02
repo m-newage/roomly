@@ -37,3 +37,22 @@ async def test_too_many_notify_emails_are_rejected(client):
     _, lead = await make_user(UserRole.TEAM_LEAD)
     body = booking_body(room.id, *slot(48), notifyEmails=[f"u{i}@example.com" for i in range(25)])
     assert (await client.post("/api/bookings", json=body, headers=lead)).status_code == 422
+
+
+async def test_attachment_content_must_match_its_declared_type(client, tmp_path, monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+    room = await make_room()
+    _, lead = await make_user(UserRole.TEAM_LEAD)
+    b = (await client.post("/api/bookings", json=booking_body(room.id, *slot(48)), headers=lead)).json()
+    url = f"/api/bookings/{b['id']}/attachments"
+    bad = await client.post(url, files={"files": ("x.pdf", b"<html><script>alert(1)</script>", "application/pdf")}, headers=lead)
+    assert bad.status_code == 400
+    ok = await client.post(url, files={"files": ("x.pdf", b"%PDF-1.4 hello", "application/pdf")}, headers=lead)
+    assert ok.status_code in (200, 201)
+
+
+async def test_public_status_page_hides_internals(client):
+    s = (await client.get("/api/status")).json()
+    assert s["status"] in ("ok", "degraded") and "endpoints" not in s and "pid" not in s
+    assert (await client.get("/")).status_code == 200
