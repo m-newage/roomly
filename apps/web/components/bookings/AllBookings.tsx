@@ -10,13 +10,16 @@ import { MeetingModeBadge, roomLabel } from '../shared/MeetingModeBadge';
 import { Pagination } from '../common/Pagination';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { AdjustEndTimeModal } from '../common/AdjustEndTimeModal';
+import { useUrlFilters, RangeChip } from '../common/RangeFilter';
 
 const ITEMS_PER_PAGE = 8;
 
 export const AllBookings: React.FC = () => {
   const { bookings, rooms, currentUser, updateBookingStatus } = useApp();
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'ALL'>('ALL');
+  const urlFilters = useUrlFilters();
+  const [statusFilter, setStatusFilter] = useState<BookingStatus | 'ALL'>(() =>
+    (Object.values(BookingStatus) as string[]).includes(urlFilters.status ?? '') ? (urlFilters.status as BookingStatus) : 'ALL');
   const [page, setPage] = useState(1);
   const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
   const [editBooking, setEditBooking] = useState<Booking | null>(null);
@@ -30,6 +33,7 @@ export const AllBookings: React.FC = () => {
   const filtered = bookings
     .filter(b => {
       if (statusFilter !== 'ALL' && b.status !== statusFilter) return false;
+      if (!urlFilters.inRange(b.startTime)) return false;
       if (search) {
         const q = search.toLowerCase();
         const room = getRoom(b.roomId);
@@ -71,6 +75,8 @@ export const AllBookings: React.FC = () => {
           Total: <span className="font-bold text-slate-900">{filtered.length}</span>
         </div>
       </div>
+
+      {urlFilters.active && <div className="mb-4"><RangeChip from={urlFilters.from} to={urlFilters.to} onClear={() => { urlFilters.clear(); setPage(1); }} /></div>}
 
       {/* Search + Tabs */}
       <div className="flex flex-col sm:flex-row gap-4 mb-6">
