@@ -27,15 +27,27 @@ const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
+    const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+    const syncTheme = () => {
+      let preference: string | null = null;
+      try { preference = localStorage.getItem('theme'); } catch {}
+      const night = preference === 'dark' || (preference !== 'light' && systemTheme.matches);
+      document.documentElement.classList.toggle('dark', night);
+      setDarkMode(night);
+    };
+    syncTheme();
+    systemTheme.addEventListener('change', syncTheme);
     try {
       setCollapsed(localStorage.getItem('sidebar-collapsed') === 'true');
-      setDarkMode(localStorage.getItem('theme') === 'dark');
     } catch {}
+    return () => systemTheme.removeEventListener('change', syncTheme);
   }, []);
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-    try { localStorage.setItem('theme', darkMode ? 'dark' : 'light'); } catch {}
-  }, [darkMode]);
+  const toggleTheme = () => {
+    const nextTheme = !darkMode;
+    document.documentElement.classList.toggle('dark', nextTheme);
+    setDarkMode(nextTheme);
+    try { localStorage.setItem('theme', nextTheme ? 'dark' : 'light'); } catch {}
+  };
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [pathname]);
   useEffect(() => {
     if (isAuthenticated) { setAuthChecked(true); return; }
@@ -45,15 +57,15 @@ const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-amber-50 flex items-center justify-center">
+      <div className="min-h-dvh bg-slate-50 flex items-center justify-center">
         <p className="text-sm text-slate-500">Loading…</p>
       </div>
     );
   }
-  if (!isAuthenticated) return <LoginPage />;
+  if (!isAuthenticated) return <LoginPage darkMode={darkMode} onToggleDarkMode={toggleTheme} />;
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 font-sans print:block print:h-auto print:overflow-visible">
+    <div className="flex h-dvh overflow-hidden bg-slate-50 font-sans print:block print:h-auto print:overflow-visible">
       {needsProfileSetup && <ProfileSetupModal />}
       {settings.maintenanceMode && currentUser.role !== 'ADMIN' && (
         <div className="fixed top-0 left-0 right-0 z-50 bg-amber-500 text-white text-center py-2 px-4 text-sm font-medium shadow-lg print:hidden">
@@ -72,10 +84,10 @@ const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       </div>
       <div className={`flex-1 flex flex-col min-w-0 transition-[margin] duration-300 ${collapsed ? 'lg:ml-[72px]' : 'lg:ml-64'} print:ml-0 print:w-full`}>
         <div className="print:hidden">
-          <Header onToggleSidebar={() => setSidebarOpen(o => !o)} darkMode={darkMode} onToggleDarkMode={() => setDarkMode(d => !d)} />
+          <Header onToggleSidebar={() => setSidebarOpen(o => !o)} darkMode={darkMode} onToggleDarkMode={toggleTheme} />
         </div>
-        <main ref={mainRef} className="flex-1 overflow-auto min-w-0 print:overflow-visible print:h-auto">
-          <ErrorBoundary><div key={pathname} className="animate-fade-in">{children}</div></ErrorBoundary>
+        <main ref={mainRef} tabIndex={0} className="app-content-scroll flex-1 overflow-y-auto min-w-0 min-h-0 overscroll-y-contain print:overflow-visible print:h-auto">
+          <ErrorBoundary><div key={pathname}>{children}</div></ErrorBoundary>
         </main>
       </div>
       <ToastContainer />

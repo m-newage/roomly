@@ -552,19 +552,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
       // For new bookings with files: defer confirmation email until after upload
       const hasFiles = pendingFiles.length > 0;
       const newId = await addBooking(bookingData, bookForUserId || undefined, hasFiles);
-      if (newId) {
-        if (hasFiles) {
-          try {
-            await attachmentsApi.upload(newId, pendingFiles);
-          } catch (err: any) {
-            addNotification('error', `Files uploaded for booking but some may have failed: ${err.message}`);
-          }
-          // Now send confirmation email with attachments included
-          bookingsApi.sendConfirmation(newId).catch(e => console.error('[SEND CONFIRMATION]', e));
+      if (hasFiles) {
+        try {
+          await attachmentsApi.upload(newId, pendingFiles);
+        } catch (err: any) {
+          addNotification('error', `Files uploaded for booking but some may have failed: ${err.message}`);
         }
-        // Refresh the booking in context so attachments appear immediately
-        await refreshBooking(newId);
+        // Now send confirmation email with attachments included
+        bookingsApi.sendConfirmation(newId).catch(e => console.error('[SEND CONFIRMATION]', e));
       }
+      // Refresh the booking in context so attachments appear immediately
+      await refreshBooking(newId);
     }
     onClose();
     } catch (err: any) {

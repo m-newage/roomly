@@ -171,9 +171,9 @@ export const Reports: React.FC = () => {
 
   // ── Screen StatCard ───────────────────────────────────────────────────────
   const StatCard = ({ title, value, sub, icon: Icon, color }: { title: string; value: string | number; sub?: string; icon: React.FC<{ size?: number }>; color: string }) => (
-    <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100 flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide leading-tight">{title}</p>
+    <div className="min-w-0 bg-white p-4 rounded-xl shadow-sm border border-slate-100 flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 break-words text-xs font-semibold text-slate-500 uppercase tracking-wide leading-tight">{title}</p>
         <div className={`p-2 rounded-lg flex-shrink-0 ${color}`}><Icon size={16} /></div>
       </div>
       <div>
@@ -184,12 +184,12 @@ export const Reports: React.FC = () => {
   );
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8 report-print-root">
+    <div className="p-4 sm:p-6 xl:p-8 max-w-7xl mx-auto space-y-8 report-print-root">
 
       {/* ══════════════════════════════════════════════════════
           SCREEN ONLY — header controls
       ══════════════════════════════════════════════════════ */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 print:hidden">
+      <div className="flex flex-wrap justify-between items-center gap-4 print:hidden">
         <div className="flex items-center gap-3">
           <div className="w-1 h-8 bg-indigo-500 rounded-full flex-shrink-0" />
           <div>
@@ -197,7 +197,7 @@ export const Reports: React.FC = () => {
             <p className="text-slate-500">Operational insights and usage statistics</p>
           </div>
         </div>
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-sm">
             <Calendar size={14} className="text-slate-400 flex-shrink-0" />
             <input type="date" value={startDate} max={endDate || todayStr} onChange={e => setStartDate(e.target.value)} className="text-sm text-slate-700 bg-transparent outline-none cursor-pointer" />
@@ -212,7 +212,7 @@ export const Reports: React.FC = () => {
               Quick Select <ChevronDown size={14} className={`transition-transform ${presetOpen ? 'rotate-180' : ''}`} />
             </button>
             {presetOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-44 bg-white border border-slate-200 rounded-xl shadow-lg z-20 overflow-hidden">
+              <div className="absolute left-0 top-full mt-1.5 w-44 bg-white border border-slate-200 rounded-xl shadow-lg z-20 overflow-hidden">
                 {presets.map(p => (
                   <button key={p.label} onClick={() => { p.apply(); setPresetOpen(false); }} className="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors">
                     {p.label}
@@ -231,7 +231,7 @@ export const Reports: React.FC = () => {
           SCREEN ONLY — KPI + charts
       ══════════════════════════════════════════════════════ */}
       <div className="print:hidden space-y-8">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-4">
           <StatCard title="Total Bookings" value={totalBookings} icon={Calendar} color="bg-indigo-100 text-indigo-600" />
           <StatCard title="Booked Hours" value={`${totalBookedHours}h`} sub={`across ${physicalRooms.length} rooms`} icon={Clock} color="bg-purple-100 text-purple-600" />
           <StatCard title="Cancellation Rate" value={`${cancellationRate}%`} sub={`${cancelledBookings} of ${totalBookings}`} icon={AlertCircle} color="bg-red-100 text-red-600" />

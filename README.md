@@ -31,7 +31,15 @@ docker compose up --build
 docker compose exec api python -m app.seed --demo     # first admin (user "admin") and demo rooms
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000 (or the port configured by `WEB_PORT` in `infra/.env`).
+
+To rebuild and redeploy just the local web app after making changes, run from the repository root:
+
+```bash
+make redeploy-web
+```
+
+This expects the API and database to already be running. Use `make up` to start the full stack.
 
 ## Develop
 
@@ -44,8 +52,7 @@ export JWT_SECRET=<32+ random chars> DATABASE_URL=postgresql+psycopg://user:pass
 .venv/bin/uvicorn app.main:app --reload            # http://localhost:8000/docs
 
 # Web
-cd apps/web
-npm install && npm run dev                          # http://localhost:3000, proxies /api to :8000 (API_URL)
+pnpm install && pnpm dev                            # from the repo root; http://localhost:3000, proxies /api to :8000 (API_URL)
 ```
 
 Tests (needs a throwaway Postgres, they rebuild the schema through Alembic):
@@ -54,6 +61,25 @@ Tests (needs a throwaway Postgres, they rebuild the schema through Alembic):
 docker run -d -p 127.0.0.1:55432:5432 -e POSTGRES_USER=smartroom -e POSTGRES_PASSWORD=smartroom -e POSTGRES_DB=smartroom_test postgres:16
 cd apps/api && .venv/bin/pytest
 ```
+
+Run the Next.js Playwright suite against a running local Roomly stack:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter roomly-web exec playwright install chromium
+export ROOMLY_E2E_LOGIN_ID=admin
+read -rs ROOMLY_E2E_PASSWORD && export ROOMLY_E2E_PASSWORD
+pnpm test:e2e
+unset ROOMLY_E2E_PASSWORD
+```
+
+The suite defaults to `http://localhost:3300`. Set `ROOMLY_E2E_BASE_URL` if your local stack uses another port, or set `ROOMLY_E2E_BROWSER_CHANNEL=chrome` to use an installed Chrome. Run `pnpm test:e2e landing.spec.ts` for the sign-in and theme checks alone. The authenticated checks sign in through the UI. The booking retry test uses simulated API responses so it can exercise the form without creating a real booking.
+
+## Make targets and versioning
+
+`make help` lists everything (`make install`, `make dev`, `make build`, `make test`, `make up`, ...). Needs Node 22+ with pnpm (`corepack enable`).
+
+Versioning uses [Changesets](https://github.com/changesets/changesets). Run `make changeset` in each PR to record the change and its bump (patch/minor/major). To cut a release, run `make release` (bumps `roomly-web`, writes `apps/web/CHANGELOG.md`, and syncs `VERSION`, the root `package.json` and `apps/api/pyproject.toml`), commit, then `make tag`. One version covers web and API.
 
 ## Roles
 
