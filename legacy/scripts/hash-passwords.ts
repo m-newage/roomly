@@ -8,15 +8,22 @@ const adapter = new PrismaPg({
   port: Number(process.env.DB_PORT) || 5432,
   database: process.env.DB_NAME || 'crb',
   user: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD || 'Admin@123',
+  password: process.env.DB_PASSWORD,
 });
 const prisma = new PrismaClient({ adapter });
 
+const userPw = process.env.SEED_USER_PASSWORD;
+const adminPw = process.env.ADMIN_PASSWORD;
+if (!userPw || !adminPw) {
+  console.error('Set SEED_USER_PASSWORD and ADMIN_PASSWORD before running this script.');
+  process.exit(1);
+}
+
 const passwords: Record<string, string> = {
-  'sarah.jenkins': 'Welcome@123',
-  'reception': 'Welcome@123',
-  'it.support': 'Welcome@123',
-  'admin': 'Admin@123',
+  'sarah.jenkins': userPw,
+  'reception': userPw,
+  'it.support': userPw,
+  'admin': adminPw,
 };
 
 const ROUNDS = 12;

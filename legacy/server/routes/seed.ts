@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import prisma from '../prisma.js';
 import pkg from '@prisma/client';
 const { RoomType } = pkg;
@@ -19,8 +20,13 @@ seedRoutes.post('/', async (_req: Request, res: Response) => {
   }
 
   // Hash passwords for seed users
-  const defaultHash = await bcrypt.hash('Welcome@123', BCRYPT_ROUNDS);
-  const adminHash = await bcrypt.hash('Admin@123', BCRYPT_ROUNDS);
+  // Passwords come from env; if unset, random ones are generated and logged once.
+  const seedUserPassword = process.env.SEED_USER_PASSWORD || randomBytes(12).toString('base64url');
+  const seedAdminPassword = process.env.ADMIN_PASSWORD || randomBytes(12).toString('base64url');
+  if (!process.env.SEED_USER_PASSWORD) console.log('Seed user password (generated):', seedUserPassword);
+  if (!process.env.ADMIN_PASSWORD) console.log('Seed admin password (generated):', seedAdminPassword);
+  const defaultHash = await bcrypt.hash(seedUserPassword, BCRYPT_ROUNDS);
+  const adminHash = await bcrypt.hash(seedAdminPassword, BCRYPT_ROUNDS);
 
   // Companies
   const c1 = await prisma.company.create({ data: { id: 'c1', name: 'TechCorp', code: 'TC', active: true } });

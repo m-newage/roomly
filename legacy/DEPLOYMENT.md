@@ -146,7 +146,7 @@ If a credential is ever exposed outside the app, rotate it: delete the Google ke
 
 ## 9. First run
 
-On first boot the server creates an admin user if none exists (`admin` / `Admin@123`). Change the password immediately.
+On first boot the server creates an admin user if none exists (`admin`) with the password from `ADMIN_PASSWORD`, or a random one printed once in the server log if unset. Change it after first login.
 
 ## 10. Troubleshooting
 
