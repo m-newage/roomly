@@ -34,6 +34,7 @@ shared with RegClaw or any other app, and no cloud account is needed.
   losing two of them means losing every secret.
 
 ## 5. MinIO image
-MinIO Inc. no longer publishes community images. Choose one before `make dmz-app`: a community
-fork (the overlay defaults to `pgsty/minio`), your own build from source, or an image mirrored
-into a registry you control. Pin a tag in `k8s/overlays/staging/kustomization.yaml`.
+MinIO Inc. no longer publishes community images. The overlay pins Silo (`docker.io/pgsty/silo`),
+an open-source AGPLv3 fork; the box must be able to pull it (or mirror it into a registry you
+control). Alternative: AIStor Free (single-node, licensed software; needs a license file mounted
+into the pod and acceptance of MinIO's license), not used here because it isn't open source.

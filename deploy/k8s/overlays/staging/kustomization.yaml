@@ -27,7 +27,9 @@ images:
   - name: roomly-web
     newName: roomly-web
     newTag: manual
-  # TODO: pin to a verified tag. MinIO Inc. no longer publishes community images; see minio.yaml.
+  # MinIO Inc. no longer publishes community images, so this is Silo, Pigsty's maintained
+  # AGPLv3 fork of MinIO (same S3 API, same `server` command and MINIO_ROOT_* variables). Pinned
+  # to the release Silo's own docs pin. To upgrade, check https://github.com/pgsty/minio/releases.
   - name: roomly-minio
-    newName: pgsty/minio
-    newTag: latest
+    newName: docker.io/pgsty/silo
+    newTag: RELEASE.2026-10-26T00-00-00Z
