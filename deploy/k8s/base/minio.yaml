@@ -1,7 +1,7 @@
-# MinIO: S3-compatible store used for database backups. No AWS service is involved.
-# NOTE: MinIO Inc. stopped publishing community images (last official: RELEASE.2025-09-07T16-13-09Z)
-# and archived the repo. The image below is set in overlays/staging/kustomization.yaml (`images:`);
-# pin it to a tag you have verified. Single drive, single node: fine for backups, not for HA.
+# MinIO-compatible S3 store used for database backups. No AWS service is involved.
+# MinIO Inc. archived the community edition, so the image set in overlays/staging/kustomization.yaml
+# is Silo (pgsty/silo), a maintained open-source (AGPLv3) fork. Single drive, single node: fine
+# for backups, not for HA.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

@@ -54,9 +54,11 @@ Don't run bare `ansible-playbook site.yml` on a fresh box; always pass tags.
   and the backups together. For a real off-box copy, run MinIO on another machine and set
   `S3_ENDPOINT` in `k8s/base/kustomization.yaml` (and drop the in-cluster `minio.yaml`), or copy the
   MinIO volume off-box regularly.
-- **MinIO image**: MinIO Inc. stopped publishing community images and archived the repo (last
-  official image `RELEASE.2025-09-07T16-13-09Z`). The overlay uses the community fork
-  `pgsty/minio:latest` as a placeholder; **pin a verified tag** before relying on it.
+- **MinIO image**: MinIO Inc. archived the community edition (April 2026) and its free tier,
+  AIStor Free, is licensed software, not open source. The overlay uses **Silo**
+  (`docker.io/pgsty/silo`, Pigsty's AGPLv3 fork) pinned to `RELEASE.2026-10-26T00-00-00Z`. It is a
+  small third-party project: watch its releases, and re-test the backup and restore rehearsal after
+  any image bump. It has not been run on a real box yet.
 - Vault is Shamir-sealed (no cloud KMS), so a reboot needs a human with two key shares.
 - API runs 1 replica: migrations run in an initContainer and uploads sit on a RWO volume.
 - Traefik behind Klipper hides client source IPs; add an SNI proxy before relying on IP allowlists.
