@@ -1,0 +1,106 @@
+# One-shot, idempotent Silo bootstrap: uses the Silo ROOT credentials (only here) to create what
+# the backup path needs, so that pg-backup and restore-rehearsal.sh never touch the root keys:
+#   - bucket $S3_BACKUP_BUCKET (roomly-backups) with versioning enabled
+#   - lifecycle: current dumps expire after 35 days, noncurrent versions/delete markers are
+#     cleaned up (the cron job can no longer set this itself - it has no admin rights)
+#   - policy roomly-backup-rw: s3:PutObject + s3:GetObject on the bucket's objects and
+#     s3:ListBucket on the bucket, nothing else (no delete, no other buckets, no admin API)
+#   - user BACKUP_S3_KEY / BACKUP_S3_SECRET (from the roomly-app Secret) with that policy attached
+# Safe to re-run: every step is an upsert. Re-running with a rotated BACKUP_S3_SECRET in Vault
+# resets that user's secret (then `make dmz-app` again, and roll the next backup run picks it up).
+#
+# Kubernetes Jobs are immutable, so a plain `kubectl apply` of a changed Job (e.g. new image tag)
+# fails while the old Job exists. ansible/site.yml (tag `app`) deletes it before applying and waits
+# for completion. If you apply by hand: `kubectl -n roomly delete job silo-bootstrap --ignore-not-found`
+# first. (Under Argo CD, turn this into a Sync hook with delete-policy BeforeHookCreation.)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: silo-bootstrap
+spec:
+  backoffLimit: 6               # Silo may still be starting; the script also waits for it
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app: silo-bootstrap     # allowed to reach silo:9000 by network-policy.yaml
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: roomly-backup  # same image as the backup job: it carries mcli (MinIO client)
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+            readOnlyRootFilesystem: true
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              : "${BACKUP_S3_KEY:?BACKUP_S3_KEY missing from the roomly-app Secret (run make dmz-secrets)}"
+              : "${BACKUP_S3_SECRET:?BACKUP_S3_SECRET missing from the roomly-app Secret}"
+              [ "${#BACKUP_S3_SECRET}" -ge 8 ] || { echo "FATAL: BACKUP_S3_SECRET must be 8+ chars" >&2; exit 1; }
+              [ "$BACKUP_S3_KEY" != "$MINIO_ROOT_USER" ] || { echo "FATAL: backup key must differ from the root user" >&2; exit 1; }
+              M="mcli --quiet --config-dir /tmp/.mcli"
+              # Wait for Silo (the StatefulSet may have just been created).
+              for i in $(seq 1 60); do
+                $M alias set silo "$S3_ENDPOINT" "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 \
+                  && $M admin info silo >/dev/null 2>&1 && break
+                [ "$i" -eq 60 ] && { echo "FATAL: silo never became ready" >&2; exit 1; }
+                sleep 5
+              done
+              echo "==> bucket ${S3_BACKUP_BUCKET} (+ versioning)"
+              $M mb --ignore-existing "silo/${S3_BACKUP_BUCKET}"
+              $M version enable "silo/${S3_BACKUP_BUCKET}"
+              echo "==> lifecycle: expire dumps after 35 days"
+              # Replace-all keeps this idempotent (a bare `add` would stack duplicate rules).
+              $M ilm rule remove --all --force "silo/${S3_BACKUP_BUCKET}" >/dev/null 2>&1 || true
+              $M ilm rule add --prefix "backups/pg/" --expire-days 35 \
+                --noncurrent-expire-days 7 "silo/${S3_BACKUP_BUCKET}"
+              echo "==> policy roomly-backup-rw (Put/Get/List on ${S3_BACKUP_BUCKET} only)"
+              cat > /tmp/backup-policy.json <<POLICY
+              {
+                "Version": "2012-10-17",
+                "Statement": [
+                  { "Effect": "Allow",
+                    "Action": ["s3:PutObject", "s3:GetObject"],
+                    "Resource": ["arn:aws:s3:::${S3_BACKUP_BUCKET}/*"] },
+                  { "Effect": "Allow",
+                    "Action": ["s3:ListBucket"],
+                    "Resource": ["arn:aws:s3:::${S3_BACKUP_BUCKET}"] }
+                ]
+              }
+              POLICY
+              $M admin policy create silo roomly-backup-rw /tmp/backup-policy.json
+              echo "==> user ${BACKUP_S3_KEY}"
+              # `user add` on an existing user just resets its secret.
+              $M admin user add silo "$BACKUP_S3_KEY" "$BACKUP_S3_SECRET"
+              if ! $M admin policy attach silo roomly-backup-rw --user "$BACKUP_S3_KEY" >/dev/null 2>&1; then
+                # Attach errors if already attached; accept that, fail on anything else.
+                $M admin user info silo "$BACKUP_S3_KEY" | grep -q roomly-backup-rw \
+                  || { echo "FATAL: could not attach policy to ${BACKUP_S3_KEY}" >&2; exit 1; }
+              fi
+              echo "==> silo bootstrap complete"
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom: { secretKeyRef: { name: roomly-app, key: MINIO_ROOT_USER } }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: roomly-app, key: MINIO_ROOT_PASSWORD } }
+            - name: BACKUP_S3_KEY
+              valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_S3_KEY, optional: true } }
+            - name: BACKUP_S3_SECRET
+              valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_S3_SECRET, optional: true } }
+          envFrom:
+            - configMapRef: { name: roomly-api-env }   # S3_ENDPOINT, S3_BACKUP_BUCKET
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,7 +1,7 @@
 # Stack: Postgres + API + web. Open http://localhost:3000 (the web container proxies /api to the API).
 services:
   db:
-    image: postgres:16
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     environment:
       POSTGRES_USER: smartroom
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
@@ -35,7 +35,7 @@ services:
   # Dev mail catcher: `docker compose --profile dev up -d mailpit`. Roomly sends to mailpit:1025 (no TLS,
   # no login) and every message shows up at http://localhost:${MAIL_UI_PORT:-8025}. Nothing leaves the machine.
   mailpit:
-    image: axllent/mailpit:v1.21
+    image: axllent/mailpit:v1.21@sha256:81370195cd4a0eab9604d17c2617a7525b0486f9365555253b6c5376c6350f1a
     profiles: ["dev"]
     ports: ["127.0.0.1:${MAIL_UI_PORT:-8025}:8025"]
 

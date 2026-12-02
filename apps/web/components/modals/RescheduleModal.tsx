@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { Booking } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { DatePicker } from '../shared/DatePicker';
+import { partsInZone, resolveTz, zonedToInstant } from '../shared/portalTime';
 import { getClosedDays, isClosedDay, isOutsideOfficeHours, officeHoursLabel } from '../shared/workingHours';
 
 interface RescheduleModalProps {
@@ -16,6 +17,7 @@ interface RescheduleModalProps {
 export const RescheduleModal: React.FC<RescheduleModalProps> = ({ isOpen, onClose, booking }) => {
   const { editBooking, hasConflict, settings } = useApp();
   const closedDays = getClosedDays(settings);
+  const tz = resolveTz(settings.timezone);
 
   const [dateStr, setDateStr] = useState('');
   const [hour, setHour] = useState('09');
@@ -27,16 +29,16 @@ export const RescheduleModal: React.FC<RescheduleModalProps> = ({ isOpen, onClos
   // Pre-populate from the existing booking whenever it changes or modal opens
   useEffect(() => {
     if (isOpen && booking) {
-      const d = booking.startTime;
-      setDateStr(format(d, 'yyyy-MM-dd'));
-      const h = d.getHours();
+      const p = partsInZone(booking.startTime, tz);
+      setDateStr(p.dateStr);
+      const h = p.hour;
       setAmpm(h >= 12 ? 'PM' : 'AM');
       const h12 = h % 12 === 0 ? 12 : h % 12;
       setHour(String(h12).padStart(2, '0'));
-      setMinute(String(d.getMinutes()).padStart(2, '0'));
+      setMinute(String(p.minute).padStart(2, '0'));
       setError('');
     }
-  }, [isOpen, booking]);
+  }, [isOpen, booking, tz]);
 
   if (!isOpen) return null;
 
@@ -48,7 +50,7 @@ export const RescheduleModal: React.FC<RescheduleModalProps> = ({ isOpen, onClos
     const m = parseInt(minute, 10);
     if (ampm === 'PM' && h !== 12) h += 12;
     if (ampm === 'AM' && h === 12) h = 0;
-    const startTime = new Date(`${dateStr}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`);
+    const startTime = zonedToInstant(dateStr, h, m, tz);
     const endTime = new Date(startTime.getTime() + durationMs);
     return { startTime, endTime };
   };
@@ -60,7 +62,7 @@ export const RescheduleModal: React.FC<RescheduleModalProps> = ({ isOpen, onClos
     const { startTime, endTime } = times;
     if (durationMs > (settings.maxBookingDuration || 2) * 3600000) { setError(`Maximum ${settings.maxBookingDuration || 2} hours per booking. Edit the booking to shorten it first.`); return; }
     if (startTime <= new Date()) { setError('New start time must be in the future.'); return; }
-    if (isClosedDay(startTime, closedDays)) { setError(`The office is closed on ${format(startTime, 'EEEE')}. Please pick a working day.`); return; }
+    if (isClosedDay(startTime, closedDays, tz)) { setError(`The office is closed on ${format(new Date(`${dateStr}T12:00:00`), 'EEEE')}. Please pick a working day.`); return; }
     if (booking.roomId !== null && hasConflict(booking.roomId, startTime, endTime, booking.id)) {
       setError('This time slot conflicts with another booking for the same room.');
       return;

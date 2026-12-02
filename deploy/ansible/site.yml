@@ -162,6 +162,14 @@
         ADMIN_PASSWORD: "{{ vault_admin_password }}"
         MINIO_ROOT_USER: "{{ minio_root_user }}"
         MINIO_ROOT_PASSWORD: "{{ minio_root_password }}"
+        BACKUP_S3_KEY: "{{ backup_s3_key }}"
+        BACKUP_S3_SECRET: "{{ backup_s3_secret }}"
+        BACKUP_AGE_RECIPIENT: "{{ backup_age_recipient }}"
+        # Optional off-box copy: leave undefined/empty in vault.yml to disable.
+        BACKUP_OFFSITE_ENDPOINT: "{{ backup_offsite_endpoint | default('') }}"
+        BACKUP_OFFSITE_BUCKET: "{{ backup_offsite_bucket | default('') }}"
+        BACKUP_OFFSITE_KEY: "{{ backup_offsite_key | default('') }}"
+        BACKUP_OFFSITE_SECRET: "{{ backup_offsite_secret | default('') }}"
       no_log: true
       changed_when: true
 
@@ -355,6 +363,13 @@
         dest: "{{ setup_dir }}/k8s/"
         mode: preserve
 
+    # Jobs are immutable: drop the previous bootstrap Job so a changed spec (new image tag) applies.
+    - name: Delete the previous silo-bootstrap Job (it is re-created by the apply below)
+      tags: [never, app]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} delete job silo-bootstrap --ignore-not-found
+      changed_when: false
+
     - name: Kubectl apply -k the staging overlay
       tags: [never, app]
       ansible.builtin.command: kubectl --kubeconfig={{ kubeconfig }} apply -k {{ setup_dir }}/k8s/overlays/staging
@@ -373,6 +388,13 @@
       ansible.builtin.command: >
         kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} rollout status statefulset/{{ item }} --timeout=300s
       loop: [db, silo]
+      changed_when: false
+
+    # Creates the bucket/versioning/lifecycle/policy/backup user in Silo (idempotent).
+    - name: Wait for the silo-bootstrap Job to complete
+      tags: [never, app]
+      ansible.builtin.command: >
+        kubectl --kubeconfig={{ kubeconfig }} -n {{ k8s_namespace }} wait --for=condition=complete job/silo-bootstrap --timeout=600s
       changed_when: false
 
     # ── Ad-hoc: restart after a Vault secret rotation ────────────────────────

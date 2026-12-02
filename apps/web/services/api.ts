@@ -84,8 +84,8 @@ export const bookingsApi = {
     const url = deferEmail ? '/bookings?deferEmail=1' : '/bookings';
     return request(url, { method: 'POST', body: JSON.stringify(booking) });
   },
-  sendConfirmation: (id: string) =>
-    request(`/bookings/${encodeURIComponent(id)}/send-confirmation`, { method: 'POST' }),
+  sendConfirmation: (id: string, series?: boolean) =>
+    request(`/bookings/${encodeURIComponent(id)}/send-confirmation${series ? '?series=true' : ''}`, { method: 'POST' }),
   update: (id: string, updates: any) =>
     request(`/bookings/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(updates) }),
   updateStatus: (id: string, status: string, cancellationReason?: string) =>

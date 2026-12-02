@@ -1,7 +1,7 @@
 'use client';
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
 import { blocksRoom, Booking, Room, User, UserRole, ITRequirements, AuditLogEntry, BlockedSlot, AppNotification, BookingStatus, PortalSettings, SmtpSettings, Company, Department, Designation, ManagedUser, DatabaseSettings, RoomBlockConfig, Facility, ServiceStatus, RecurrenceRule, RecurringBookingsResult, MAX_RECURRING_INSTANCES } from '../types';
-import { addDays, addMonths, startOfDay } from 'date-fns';
+import { partsInZone, resolveTz, zonedToInstant } from '../components/shared/portalTime';
 import { authApi, roomsApi, bookingsApi, usersApi, companiesApi, departmentsApi, designationsApi, blockedSlotsApi, auditApi, settingsApi, blocksApi, facilitiesApi, serviceRequestsApi } from '../services/api';
 
 interface AppState {
@@ -500,22 +500,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     rule: RecurrenceRule,
     bookForUserId?: string
   ): Promise<RecurringBookingsResult> => {
-    if (startOfDay(rule.endDate) < startOfDay(bookingData.startTime)) {
+    const tz = resolveTz(settings.timezone);
+    const first = partsInZone(bookingData.startTime, tz);
+    const endDateStr = partsInZone(rule.endDate, tz).dateStr;
+    if (endDateStr < first.dateStr) {
       throw new Error('The repeat-until date must be on or after the first booking date.');
     }
     const recurrenceId = generateId();
     const duration = bookingData.endTime.getTime() - bookingData.startTime.getTime();
-    const endBound = new Date(rule.endDate);
-    endBound.setHours(23, 59, 59, 999);
+    const endBound = new Date(zonedToInstant(endDateStr, 23, 59, tz).getTime() + 59_999);
 
-    // Derive each occurrence from the start date (not by chaining) so month-ends don't drift (Jan 31 -> Feb 28 -> Mar 31)
+    // Wall-clock occurrences in the portal zone (same hour/minute every time, across DST). Derived from the
+    // start date (not chained) so month-ends don't drift (Jan 31 -> Feb 28 -> Mar 31)
+    const pad = (n: number) => String(n).padStart(2, '0');
     const occurrence = (i: number): Date => {
-      switch (rule.frequency) {
-        case 'daily':    return addDays(bookingData.startTime, i);
-        case 'weekly':   return addDays(bookingData.startTime, 7 * i);
-        case 'biweekly': return addDays(bookingData.startTime, 14 * i);
-        case 'monthly':  return addMonths(bookingData.startTime, i);
+      let y = first.year, m = first.month, d = first.day;
+      if (rule.frequency === 'monthly') {
+        const idx = first.month - 1 + i;
+        y = first.year + Math.floor(idx / 12);
+        m = (idx % 12) + 1;
+        d = Math.min(first.day, new Date(Date.UTC(y, m, 0)).getUTCDate());
+      } else {
+        const step = rule.frequency === 'daily' ? 1 : rule.frequency === 'weekly' ? 7 : 14;
+        const t = new Date(Date.UTC(first.year, first.month - 1, first.day + step * i));
+        y = t.getUTCFullYear(); m = t.getUTCMonth() + 1; d = t.getUTCDate();
       }
+      return zonedToInstant(`${y}-${pad(m)}-${pad(d)}`, first.hour, first.minute, tz);
     };
     const dates: Date[] = [];
     let capped = false;
@@ -540,7 +550,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           recurrenceId,
         };
         if (bookForUserId) payload.bookForUserId = bookForUserId;
-        const newBooking = await bookingsApi.create(payload, false) as any;
+        const newBooking = await bookingsApi.create(payload, true) as any; // confirmation mail is sent once for the series by the caller
         setBookings(prev => [...prev, {
           ...newBooking,
           startTime: new Date(newBooking.startTime),
@@ -563,7 +573,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addNotification('success', `${created} recurring booking${created !== 1 ? 's' : ''} created for "${bookingData.title}".`);
     }
     return { created, createdIds, skipped, capped };
-  }, [addNotification]);
+  }, [addNotification, settings.timezone]);
 
   const editBooking = useCallback(async (id: string, updates: Partial<Omit<Booking, 'id' | 'userId' | 'userName'>>): Promise<boolean> => {
     const existing = bookings.find(b => b.id === id);

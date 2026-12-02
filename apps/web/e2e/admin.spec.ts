@@ -152,7 +152,7 @@ test.describe('signed-in admin', () => {
     await openRoute(page, 'Reports', '/reports');
     const main = page.getByRole('main');
     await expect(main.getByRole('heading', { name: 'Reports & Analytics' })).toBeVisible();
-    await main.getByRole('button', { name: '7 days' }).click();
+    await main.getByRole('button', { name: '7 days', exact: true }).click();
     const days = await main.locator('input[type="date"]').evaluateAll(inputs => {
       const [start, end] = inputs as HTMLInputElement[];
       return (Date.parse(end.value) - Date.parse(start.value)) / 86_400_000;
@@ -189,7 +189,8 @@ test.describe('signed-in admin', () => {
   });
 
   test('logout clears the session and gates a direct admin visit', async ({ page }) => {
-    await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
+    await page.locator('[aria-haspopup="menu"]').click();
+    await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await page.goto('/admin');
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
@@ -241,7 +242,8 @@ test.describe('signed-in admin', () => {
       await page.goto(path);
       await expect(main).toBeVisible();
       for (const theme of ['night', 'day']) {
-        const toggle = page.getByRole('button', { name: `Switch to ${theme} mode` });
+        const targetTheme = theme === 'night' ? 'dark' : 'light';
+        const toggle = page.getByRole('button', { name: `Switch to ${targetTheme} mode` });
         if (await toggle.isVisible()) await toggle.click();
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme === 'night' ? 'dark' : 'normal');
         expect(await gutter(), `${path} in ${theme} mode`).toBe(expectedGutter);
@@ -352,19 +354,49 @@ test.describe('signed-in admin', () => {
   });
 
   test('day and week expose direct half-hour booking targets', async ({ page }) => {
+    await page.route('**/api/rooms', route => route.fulfill({ json: [
+      { id: 'birch', name: 'Birch', block: 'Main', facilities: [], capacity: 8, type: 'Conference' },
+    ] }));
+    await page.route('**/api/bookings', route => route.fulfill({ json: [] }));
+    await page.route('**/api/blocked-slots', route => route.fulfill({ json: [] }));
     await page.clock.setFixedTime(new Date('2026-12-02T10:00:00+05:30'));
     await page.reload();
     await openRoute(page, 'Calendar', '/calendar');
     const main = page.getByRole('main');
-    const target = 'Book Boardroom, Wednesday, December 2 at 10:30 AM';
+    const target = 'Book Birch, Wednesday, December 2 at 10:30 AM';
     await main.getByRole('button', { name: target }).click();
     await expect(page.getByRole('heading', { name: 'New Booking', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await main.getByRole('button', { name: 'Week', exact: true }).click();
-    await main.getByRole('button', { name: target.replace('Boardroom, ', '') }).click();
+    await main.getByRole('button', { name: 'Book Birch on Wednesday, December 2 at 10:30 AM' }).click();
     await expect(page.getByRole('heading', { name: 'New Booking', exact: true })).toBeVisible();
     await expect(page.getByText(/10:30 AM – 11:30 AM/)).toBeVisible();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  });
+
+  test('day and week keep the date and room context pinned while the page scrolls', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.route('**/api/rooms', route => route.fulfill({ json: [
+      { id: 'birch', name: 'Birch', block: 'Main', facilities: [], capacity: 8, type: 'Conference' },
+      { id: 'cedar', name: 'Cedar', block: 'Main', facilities: [], capacity: 8, type: 'Conference' },
+    ] }));
+    await page.route('**/api/bookings', route => route.fulfill({ json: [] }));
+    await page.clock.setFixedTime(new Date('2026-12-02T10:00:00+05:30'));
+    await page.reload();
+    await openRoute(page, 'Calendar', '/calendar');
+    const main = page.getByRole('main');
+    for (const view of ['Day', 'Week']) {
+      await main.getByRole('button', { name: view, exact: true }).click();
+      const pinned = main.locator('[aria-label^="Pinned schedule for"]').first();
+      await expect(pinned).toBeVisible();
+      await expect(pinned.getByText('Birch', { exact: true })).toBeVisible();
+      await main.evaluate(element => { element.scrollTop = 450; });
+      await expect.poll(async () => {
+        const [bar, viewport] = await Promise.all([pinned.boundingBox(), main.boundingBox()]);
+        return Math.round((bar?.y ?? 0) - (viewport?.y ?? 0));
+      }).toBe(0);
+      await main.evaluate(element => { element.scrollTop = 0; });
+    }
   });
 
   test('Jump to now reveals and scrolls to a time outside core hours', async ({ page }) => {
@@ -381,11 +413,15 @@ test.describe('signed-in admin', () => {
   test('room finder accounts for duration and capacity and opens the matching slot', async ({ page }) => {
     const rooms = [
       { id: 'small', name: 'Small Room', block: 'Main', facilities: [], capacity: 4, type: 'Conference' },
+      { id: 'medium', name: 'Medium Room', block: 'Main', facilities: [], capacity: 8, type: 'Conference' },
       { id: 'large', name: 'Large Room', block: 'Main', facilities: [], capacity: 10, type: 'Conference' },
     ];
     await page.route('**/api/rooms', route => route.fulfill({ json: rooms }));
     await page.route('**/api/bookings', route => route.fulfill({ json: [{
       id: 'small-booking', roomId: 'small', title: 'Busy', status: 'CONFIRMED', meetingMode: 'IN_PERSON', userId: 'other', userName: 'Other',
+      startTime: '2026-12-02T11:00:00+05:30', endTime: '2026-12-02T12:00:00+05:30', participants: 2, itRequirements: { status: 'COMPLETED' }, serviceRequests: [],
+    }, {
+      id: 'medium-booking', roomId: 'medium', title: 'Busy', status: 'CONFIRMED', meetingMode: 'IN_PERSON', userId: 'other', userName: 'Other',
       startTime: '2026-12-02T11:00:00+05:30', endTime: '2026-12-02T12:00:00+05:30', participants: 2, itRequirements: { status: 'COMPLETED' }, serviceRequests: [],
     }] }));
     await page.route('**/api/blocked-slots', route => route.fulfill({ json: [] }));
@@ -395,15 +431,18 @@ test.describe('signed-in admin', () => {
     const main = page.getByRole('main');
     await main.getByRole('button', { name: 'Find a room', exact: true }).click();
     await main.getByLabel('Finder start time').fill('2026-12-02T10:30');
-    await main.getByLabel('Finder duration').selectOption('1');
+    await main.getByLabel('Finder duration').selectOption('1.5');
     await main.getByLabel('Finder capacity').fill('6');
     await main.getByRole('button', { name: 'Search availability' }).click();
-    await expect(main.getByRole('button', { name: /Large Room.*Up to 10/ })).toBeVisible();
-    await expect(main.getByRole('button', { name: /Small Room/ })).toHaveCount(0);
-    await main.getByRole('button', { name: /Large Room.*Up to 10/ }).click();
+    const results = main.getByRole('region', { name: 'Find an available room' });
+    await expect(results.getByRole('button', { name: /Large Room.*Up to 10/ })).toBeVisible();
+    await expect(results.getByRole('button', { name: /Small Room/ })).toHaveCount(0);
+    await expect(results.getByRole('button', { name: /Medium Room/ })).toHaveCount(0);
+    await results.getByRole('button', { name: /Large Room.*Up to 10/ }).click();
     await expect(page.getByRole('heading', { name: 'New Booking', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Large Room', exact: true })).toBeVisible();
     await expect(page.getByLabel('Start minute')).toHaveValue('30');
+    await expect(page.getByLabel('Duration (hrs)')).toHaveValue('1.5');
   });
 
   test('calendar date, mode, and room filter are restored from the URL', async ({ page }) => {
@@ -416,7 +455,7 @@ test.describe('signed-in admin', () => {
     const main = page.getByRole('main');
     await expect(main.getByRole('button', { name: 'Week', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(main.getByLabel('Filter by room')).toHaveValue('cedar');
-    await expect(main.getByText('Dec 7 – Dec 13', { exact: true })).toBeVisible();
+    await expect(main.getByText('Dec 7 – Dec 13', { exact: true }).first()).toBeVisible();
     await expect(page).toHaveURL(/date=2026-12-09.*view=week.*room=cedar/);
     await page.reload();
     await expect(main.getByRole('button', { name: 'Week', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -424,7 +463,7 @@ test.describe('signed-in admin', () => {
   });
 
   test('employee room request is approved by a separate lead session and appears confirmed to requester', async ({ browser, baseURL }) => {
-    const contextFor = async (actor: { id: string; name: string; role: string; domainId: string; email: string }) => {
+    const contextFor = async (actor: { id: string; name: string; role: string; domainId: string; email: string; companyId: string; departmentId: string; designationId: string }) => {
       const context = await browser.newContext({ baseURL });
       const page = await context.newPage();
       await page.addInitScript(savedToken => sessionStorage.setItem('smartbook_token', savedToken), token);
@@ -459,18 +498,15 @@ test.describe('signed-in admin', () => {
       });
       await page.route('**/api/blocked-slots', route => route.fulfill({ json: [] }));
     };
-    const employee = await contextFor({ id: 'e2e-employee', name: 'E2E Employee', role: 'EMPLOYEE', domainId: 'e2e-employee', email: 'employee@example.com' });
-    const lead = await contextFor({ id: 'e2e-lead', name: 'E2E Lead', role: 'TEAM_LEAD', domainId: 'e2e-lead', email: 'lead@example.com' });
+    const employee = await contextFor({ id: 'e2e-employee', name: 'E2E Employee', role: 'EMPLOYEE', domainId: 'e2e-employee', email: 'employee@example.com', companyId: 'approval-company', departmentId: 'approval-dept', designationId: 'approval-designation' });
+    const lead = await contextFor({ id: 'e2e-lead', name: 'E2E Lead', role: 'TEAM_LEAD', domainId: 'e2e-lead', email: 'lead@example.com', companyId: 'approval-company', departmentId: 'approval-dept', designationId: 'approval-designation' });
     try {
       await setupBookingFlow(employee.page);
       await employee.page.clock.setFixedTime(new Date('2026-12-02T09:00:00+05:30'));
       await employee.page.goto('/calendar');
+      employee.page.setDefaultTimeout(8_000);
       await employee.page.getByRole('button', { name: 'Book Approval Room, Wednesday, December 2 at 10:00 AM' }).click();
       await employee.page.getByPlaceholder('e.g. Q3 Marketing Strategy').fill('Cross-session approval check');
-      await employee.page.getByRole('button', { name: 'Select company', exact: true }).click();
-      await employee.page.getByRole('button', { name: 'Approval Co', exact: true }).click();
-      await employee.page.getByRole('button', { name: 'Select department', exact: true }).click();
-      await employee.page.getByRole('button', { name: 'Product', exact: true }).click();
       await employee.page.getByPlaceholder('Name of the person leading').fill('E2E Chair');
       await employee.page.getByRole('button', { name: 'Send Room Request', exact: true }).click();
       await expect(employee.page.getByText('Room request sent for approval')).toBeVisible();
@@ -485,7 +521,7 @@ test.describe('signed-in admin', () => {
 
       await employee.page.goto('/my-bookings');
       await expect(employee.page.getByText('Cross-session approval check', { exact: true })).toBeVisible();
-      await expect(employee.page.getByText('Confirmed', { exact: true })).toBeVisible();
+      await expect(employee.page.getByText('CONFIRMED', { exact: true })).toBeVisible();
     } finally {
       await employee.context.close();
       await lead.context.close();

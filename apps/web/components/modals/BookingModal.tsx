@@ -71,9 +71,6 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
   // Raw string so the field can be cleared while typing without producing NaN
   const [durationInput, setDurationInput] = useState('1');
   const setDuration = (hours: number) => setDurationInput(String(hours));
-  useEffect(() => {
-    if (presetDurationHours && !existingBooking) setDurationInput(String(presetDurationHours));
-  }, [presetDurationHours, preSelectedTime, existingBooking]);
   const parsedDuration = parseFloat(durationInput);
   const duration = Number.isFinite(parsedDuration) ? parsedDuration : 0;
   const [participants, setParticipants] = useState(2);
@@ -302,6 +299,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
     // Reset the form only when the modal opens/closes or switches mode; the omitted props are read once as initial values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, isEditMode]);
+
+  useEffect(() => {
+    if (presetDurationHours && !existingBooking) setDurationInput(String(presetDurationHours));
+  }, [presetDurationHours, preSelectedTime, existingBooking, isOpen]);
 
   // Pre-populate form when cloning a booking (creates a new booking, not an edit)
   useEffect(() => {
@@ -594,6 +595,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
         endDate: zonedToInstant(recurrenceEndDate, 23, 59, tz),
       };
       const { created, skipped, capped, createdIds } = await addRecurringBookings(bookingData, rule, bookForUserId || undefined);
+      const sendSeriesConfirmation = () => {
+        if (createdIds.length > 0) bookingsApi.sendConfirmation(createdIds[0], true).catch(e => console.error('[SEND CONFIRMATION]', e));
+      };
       if (pendingFiles.length > 0 && createdIds.length > 0) {
         const failed: string[] = [];
         for (const id of createdIds) {
@@ -602,6 +606,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
         if (failed.length > 0) addNotification('warning', `Attachments could not be uploaded to ${failed.length} of ${createdIds.length} recurring bookings.`);
         await Promise.all(createdIds.filter(id => !failed.includes(id)).map(id => refreshBooking(id)));
       }
+      sendSeriesConfirmation(); // one confirmation for the whole series, after attachments are in place
       const capNote = capped ? ` Only the first ${MAX_RECURRING_INSTANCES} occurrences were considered.` : '';
       if (created === 0) {
         const detail = skipped.slice(0, 5).map(s => `${format(s.date, 'MMM d')} (${s.reason})`).join('; ');

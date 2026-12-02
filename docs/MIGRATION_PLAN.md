@@ -212,7 +212,9 @@ Also fixed since: ESLint, route-level role guards, dialog accessibility, recurri
 
 Bug hunt (API tests in `apps/api/tests/test_bughunt.py`, 117 API tests in total): fixed leaks through idempotent status calls, past reschedules/approvals, participant/member counts, foreign recurrence IDs, several 500s and portal-setting validation. Web: portal-timezone handling, edit/recurring attachments and services, reminders, IT/report counts, utilisation, user create/edit, request tabs, poll races.
 
-Open: Silo backups still use the root credentials, are plaintext and live on the same node (needs a dedicated Silo user, an off-box S3 target and encryption); the backup pod installs the aws CLI at runtime; images are not pinned by digest; Playwright suite is unstable while the calendar and sidebar are being redesigned; CalendarView slot times, RescheduleModal and the Dashboard suggested start still use browser-zone time; team leads can see every meeting's password (decide whether that is intended).
+Also done: least-privilege Silo backup user via a bootstrap Job, `age`-encrypted dumps, optional HTTPS off-site copy (`BACKUP_OFFSITE_*`), a non-root `roomly-backup` image, base images pinned by digest, default-deny ingress NetworkPolicy, portal-timezone handling across the calendar, reschedule and dashboard, one confirmation email per recurring series, team leads no longer see others' meeting secrets, room capacity guard.
+
+Open: the new backup Jobs and NetworkPolicy need a real cluster to verify (Silo admin calls, multipart uploads may need `s3:AbortMultipartUpload`, kubelet probes under default-deny); the Silo image is tag-pinned only; the sidebar e2e spec expects a login id named `test`. Future scope (not started): LDAP login, automatic Zoom/Meet/Teams/Webex link creation.
 
 ## 12. Suggested sequence
 

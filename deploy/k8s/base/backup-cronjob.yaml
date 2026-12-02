@@ -1,8 +1,22 @@
-# Nightly Postgres backup -> Silo (S3 API), same strategy as RegClaw's pg-backup: stream
-# pg_dump | gzip | aws s3 cp with no local temp file, then verify the object.
-# By default Silo runs in this cluster on the same box, so this protects against data
-# corruption and mistakes but NOT against losing the box. Point S3_ENDPOINT (overlay) at a
-# S3 store on another machine for a real off-box copy. Retention: this job ensures the bucket and a 35-day lifecycle rule exist. Restore rehearsal: ../../scripts/restore-rehearsal.sh (run it monthly).
+# Nightly Postgres backup -> Silo (S3 API): pg_dump | gzip | age | aws s3 cp, streamed with no
+# local temp file, then the object is verified.
+#
+# Security model
+#   - Credentials: the job uses the LEAST-PRIVILEGE Silo user BACKUP_S3_KEY/BACKUP_S3_SECRET
+#     (Put/Get/List on the backup bucket only; created by silo-bootstrap-job.yaml). It never sees
+#     the Silo root keys, and therefore cannot create buckets, change lifecycle/versioning, or
+#     delete objects (bucket + 35-day lifecycle + versioning are owned by the bootstrap Job).
+#   - Encryption: dumps are encrypted with `age` to the PUBLIC recipient in BACKUP_AGE_RECIPIENT
+#     before they leave the pod. The matching private key (identity) is kept OFFLINE and is only
+#     needed to restore (scripts/restore-rehearsal.sh, BACKUP_AGE_IDENTITY). The job FAILS if the
+#     recipient is missing - there are no plaintext backups.
+#   - Optional off-box copy: if BACKUP_OFFSITE_ENDPOINT is set (with BACKUP_OFFSITE_BUCKET,
+#     BACKUP_OFFSITE_KEY, BACKUP_OFFSITE_SECRET; HTTPS only) the encrypted dump is also copied
+#     there and the job exits non-zero if that copy fails. Unset = in-cluster Silo only, which
+#     protects against mistakes/corruption but NOT against losing the box.
+#   - Runtime: image `roomly-backup` (deploy/images/backup; aws-cli, age, pg_dump baked in), runs
+#     as non-root uid 10001 with a read-only root filesystem and an emptyDir /tmp.
+# Restore rehearsal: ../../scripts/restore-rehearsal.sh (run it monthly).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -22,44 +36,94 @@ spec:
             app: pg-backup
         spec:
           restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
           containers:
             - name: pg-backup
-              image: postgres:16-alpine
+              image: roomly-backup
               securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
                 allowPrivilegeEscalation: false
+                capabilities: { drop: ["ALL"] }
                 seccompProfile: { type: RuntimeDefault }
+                readOnlyRootFilesystem: true
               command:
                 - /bin/sh
                 - -ec
                 - |
                   # pipefail is load-bearing: without it a failing pg_dump is masked by
-                  # gzip + `aws s3 cp` exiting 0 and the job "succeeds" with an empty object.
+                  # gzip/age + `aws s3 cp` exiting 0 and the job "succeeds" with an empty object.
                   set -o pipefail
-                  apk add --no-cache aws-cli >/dev/null
+
+                  # ---- Preflight: refuse to run a plaintext or half-configured backup. ----
+                  case "${BACKUP_AGE_RECIPIENT:-}" in
+                    age1*) ;;
+                    *) echo "FATAL: BACKUP_AGE_RECIPIENT missing or not an age public key (age1...). Refusing to back up unencrypted." >&2; exit 1 ;;
+                  esac
+                  : "${AWS_ACCESS_KEY_ID:?FATAL: BACKUP_S3_KEY missing from the roomly-app Secret}"
+                  : "${AWS_SECRET_ACCESS_KEY:?FATAL: BACKUP_S3_SECRET missing from the roomly-app Secret}"
+                  OFFSITE=0
+                  if [ -n "${BACKUP_OFFSITE_ENDPOINT:-}" ]; then
+                    case "$BACKUP_OFFSITE_ENDPOINT" in
+                      https://*) ;;
+                      *) echo "FATAL: BACKUP_OFFSITE_ENDPOINT must be https://" >&2; exit 1 ;;
+                    esac
+                    : "${BACKUP_OFFSITE_BUCKET:?FATAL: BACKUP_OFFSITE_BUCKET required with BACKUP_OFFSITE_ENDPOINT}"
+                    : "${BACKUP_OFFSITE_KEY:?FATAL: BACKUP_OFFSITE_KEY required with BACKUP_OFFSITE_ENDPOINT}"
+                    : "${BACKUP_OFFSITE_SECRET:?FATAL: BACKUP_OFFSITE_SECRET required with BACKUP_OFFSITE_ENDPOINT}"
+                    OFFSITE=1
+                  elif [ -n "${BACKUP_OFFSITE_BUCKET:-}${BACKUP_OFFSITE_KEY:-}${BACKUP_OFFSITE_SECRET:-}" ]; then
+                    echo "FATAL: offsite bucket/keys are set but BACKUP_OFFSITE_ENDPOINT is not" >&2; exit 1
+                  fi
+
                   for i in $(seq 1 60); do
                     pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" && break
                     [ "$i" -eq 60 ] && { echo "FATAL: database never became ready" >&2; exit 1; }
                     sleep 5
                   done
-                  A="aws --endpoint-url $S3_ENDPOINT"
-                  # Idempotent bucket + retention setup (no separate init Job to keep in sync).
-                  $A s3api head-bucket --bucket "$S3_BACKUP_BUCKET" 2>/dev/null \
-                    || $A s3api create-bucket --bucket "$S3_BACKUP_BUCKET"
-                  $A s3api put-bucket-lifecycle-configuration --bucket "$S3_BACKUP_BUCKET" \
-                    --lifecycle-configuration '{"Rules":[{"ID":"expire-pg-dumps","Status":"Enabled","Filter":{"Prefix":"backups/pg/"},"Expiration":{"Days":35}}]}'
+
+                  # Bucket, versioning and lifecycle are created by the silo-bootstrap Job (this
+                  # user may only Put/Get/List).
+                  S3="aws --endpoint-url $S3_ENDPOINT"
                   TS=$(date -u +%Y%m%dT%H%M%SZ)
-                  KEY="backups/pg/roomly-${TS}.sql.gz"
-                  echo "==> dumping ${PGDATABASE} -> s3://${S3_BACKUP_BUCKET}/${KEY}"
-                  pg_dump --no-owner | gzip -9 \
-                    | aws --endpoint-url "$S3_ENDPOINT" s3 cp - "s3://${S3_BACKUP_BUCKET}/${KEY}"
+                  KEY="backups/pg/roomly-${TS}.sql.gz.age"
+                  echo "==> dumping ${PGDATABASE} (gzip + age) -> s3://${S3_BACKUP_BUCKET}/${KEY}"
+                  pg_dump --no-owner | gzip -9 | age -r "$BACKUP_AGE_RECIPIENT" \
+                    | $S3 s3 cp - "s3://${S3_BACKUP_BUCKET}/${KEY}"
                   # pipefail catches a failing dump; this catches a succeeding dump of an empty DB.
-                  SIZE=$(aws --endpoint-url "$S3_ENDPOINT" s3api head-object --bucket "${S3_BACKUP_BUCKET}" --key "${KEY}" \
+                  SIZE=$($S3 s3api head-object --bucket "${S3_BACKUP_BUCKET}" --key "${KEY}" \
                            --query ContentLength --output text)
                   echo "==> uploaded ${SIZE} bytes"
                   if [ "${SIZE}" -lt 1024 ]; then
-                    echo "FATAL: dump is ${SIZE} bytes — not a backup" >&2
-                    aws --endpoint-url "$S3_ENDPOINT" s3 rm "s3://${S3_BACKUP_BUCKET}/${KEY}"
+                    # No `s3 rm`: this user has no delete permission (and with versioning a delete
+                    # would only add a marker). Fail loudly; the tiny object is visible in the logs.
+                    echo "FATAL: dump is ${SIZE} bytes - not a backup (s3://${S3_BACKUP_BUCKET}/${KEY}); remove it with the root user" >&2
                     exit 1
+                  fi
+
+                  if [ "$OFFSITE" = 1 ]; then
+                    echo "==> offsite copy -> ${BACKUP_OFFSITE_ENDPOINT} bucket ${BACKUP_OFFSITE_BUCKET}"
+                    # Re-stream the already-encrypted object (no plaintext, no temp file).
+                    # Offsite creds are scoped to the second `aws` process only.
+                    if $S3 s3 cp "s3://${S3_BACKUP_BUCKET}/${KEY}" - \
+                         | AWS_ACCESS_KEY_ID="$BACKUP_OFFSITE_KEY" AWS_SECRET_ACCESS_KEY="$BACKUP_OFFSITE_SECRET" \
+                           aws --endpoint-url "$BACKUP_OFFSITE_ENDPOINT" s3 cp - "s3://${BACKUP_OFFSITE_BUCKET}/${KEY}" \
+                       && OFF_SIZE=$(AWS_ACCESS_KEY_ID="$BACKUP_OFFSITE_KEY" AWS_SECRET_ACCESS_KEY="$BACKUP_OFFSITE_SECRET" \
+                            aws --endpoint-url "$BACKUP_OFFSITE_ENDPOINT" s3api head-object \
+                              --bucket "$BACKUP_OFFSITE_BUCKET" --key "$KEY" --query ContentLength --output text) \
+                       && [ "$OFF_SIZE" = "$SIZE" ]; then
+                      echo "==> offsite copy OK (${OFF_SIZE} bytes)"
+                    else
+                      echo "FATAL: offsite copy FAILED (local backup is intact at s3://${S3_BACKUP_BUCKET}/${KEY})" >&2
+                      exit 1
+                    fi
+                  else
+                    echo "==> offsite copy not configured (BACKUP_OFFSITE_ENDPOINT unset); backup exists only on this box"
                   fi
                   echo "==> done"
               env:
@@ -69,12 +133,30 @@ spec:
                 - { name: PGDATABASE, value: roomly }
                 - name: PGPASSWORD
                   valueFrom: { secretKeyRef: { name: roomly-app, key: POSTGRES_PASSWORD } }
+                # Least-privilege backup user, NOT the Silo root keys.
                 - name: AWS_ACCESS_KEY_ID
-                  valueFrom: { secretKeyRef: { name: roomly-app, key: MINIO_ROOT_USER } }
+                  valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_S3_KEY, optional: true } }
                 - name: AWS_SECRET_ACCESS_KEY
-                  valueFrom: { secretKeyRef: { name: roomly-app, key: MINIO_ROOT_PASSWORD } }
+                  valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_S3_SECRET, optional: true } }
+                # optional: true so a missing key reaches the script's clear FATAL message instead
+                # of the pod sticking in CreateContainerConfigError.
+                - name: BACKUP_AGE_RECIPIENT
+                  valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_AGE_RECIPIENT, optional: true } }
+                - name: BACKUP_OFFSITE_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_OFFSITE_ENDPOINT, optional: true } }
+                - name: BACKUP_OFFSITE_BUCKET
+                  valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_OFFSITE_BUCKET, optional: true } }
+                - name: BACKUP_OFFSITE_KEY
+                  valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_OFFSITE_KEY, optional: true } }
+                - name: BACKUP_OFFSITE_SECRET
+                  valueFrom: { secretKeyRef: { name: roomly-app, key: BACKUP_OFFSITE_SECRET, optional: true } }
               envFrom:
                 - configMapRef: { name: roomly-api-env }   # S3_ENDPOINT, S3_BACKUP_BUCKET, AWS_DEFAULT_REGION
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }           # HOME for aws-cli; root fs is read-only
               resources:
                 requests: { cpu: 50m, memory: 64Mi }
                 limits: { cpu: 500m, memory: 256Mi }
+          volumes:
+            - name: tmp
+              emptyDir: {}
