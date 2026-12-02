@@ -32,6 +32,13 @@ services:
     depends_on: [api]
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
 
+  # Dev mail catcher: `docker compose --profile dev up -d mailpit`. Roomly sends to mailpit:1025 (no TLS,
+  # no login) and every message shows up at http://localhost:${MAIL_UI_PORT:-8025}. Nothing leaves the machine.
+  mailpit:
+    image: axllent/mailpit:v1.21
+    profiles: ["dev"]
+    ports: ["127.0.0.1:${MAIL_UI_PORT:-8025}:8025"]
+
 volumes:
   pgdata:
   uploads:
