@@ -34,16 +34,16 @@ export const CompanyDeptManagement: React.FC = () => {
   const [deleteDesigId, setDeleteDesigId] = useState<string | null>(null);
 
   // Company handlers
-  const handleAddCompany = () => {
+  const handleAddCompany = async () => {
     if (!newCompany.name || !newCompany.code) return;
-    addCompany(newCompany);
+    if (!(await addCompany(newCompany))) return;
     setNewCompany({ name: '', code: '', active: true });
     setShowAddCompany(false);
   };
 
-  const handleSaveCompany = () => {
+  const handleSaveCompany = async () => {
     if (!editingCompany || !editingCompany.name || !editingCompany.code) return;
-    updateCompany(editingCompany);
+    if (!(await updateCompany(editingCompany))) return;
     setEditingCompany(null);
   };
 
@@ -55,16 +55,16 @@ export const CompanyDeptManagement: React.FC = () => {
   };
 
   // Department handlers
-  const handleAddDept = () => {
+  const handleAddDept = async () => {
     if (!newDept.name || !newDept.code || newDept.companyIds.length === 0) return;
-    addDepartment({ name: newDept.name, code: newDept.code, active: newDept.active, companyIds: newDept.companyIds });
+    if (!(await addDepartment({ name: newDept.name, code: newDept.code, active: newDept.active, companyIds: newDept.companyIds }))) return;
     setNewDept({ name: '', code: '', active: true, companyIds: [] });
     setShowAddDept(false);
   };
 
-  const handleSaveDept = () => {
+  const handleSaveDept = async () => {
     if (!editingDept || !editingDept.name || !editingDept.code || editingDept.companyIds.length === 0) return;
-    updateDepartment(editingDept);
+    if (!(await updateDepartment(editingDept))) return;
     setEditingDept(null);
   };
 
@@ -73,16 +73,16 @@ export const CompanyDeptManagement: React.FC = () => {
   };
 
   // Designation handlers
-  const handleAddDesig = () => {
+  const handleAddDesig = async () => {
     if (!newDesig.name || !newDesig.code || newDesig.companyIds.length === 0) return;
-    addDesignation({ name: newDesig.name, code: newDesig.code, active: newDesig.active, companyIds: newDesig.companyIds });
+    if (!(await addDesignation({ name: newDesig.name, code: newDesig.code, active: newDesig.active, companyIds: newDesig.companyIds }))) return;
     setNewDesig({ name: '', code: '', active: true, companyIds: [] });
     setShowAddDesig(false);
   };
 
-  const handleSaveDesig = () => {
+  const handleSaveDesig = async () => {
     if (!editingDesig || !editingDesig.name || !editingDesig.code || editingDesig.companyIds.length === 0) return;
-    updateDesignation(editingDesig);
+    if (!(await updateDesignation(editingDesig))) return;
     setEditingDesig(null);
   };
 
