@@ -157,7 +157,55 @@ export async function exportXlsx(sets: Dataset[], r: ReportData, stem = 'workboo
 }
 
 // ── PDF (jsPDF drawn directly; no browser print dialog involved) ─────────────
-// The built-in PDF fonts only cover Latin-1, so anything else is replaced to avoid garbled output.
+// The built-in PDF fonts only cover Latin-1. Text in any other script (Arabic, Hindi, CJK, ...) is drawn with the
+// browser's own fonts onto a canvas and placed in the PDF as an image, so names always come out readable.
+const NON_LATIN = /[^\x09\x0a\x20-\x7e\xa0-\xff\u2018\u2019\u201c\u201d\u2013\u2014\u2026]/;
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+const PX_PER_MM = 12;
+const FONT_STACK = '"Noto Sans", "Segoe UI", "Helvetica Neue", Arial, "Noto Sans Arabic", "Noto Sans Devanagari", "Noto Sans CJK SC", "Microsoft YaHei", "Nirmala UI", sans-serif';
+const canvasOk = () => typeof document !== 'undefined';
+const needsCanvas = (s: Cell) => canvasOk() && NON_LATIN.test(String(s ?? ''));
+const canvasFont = (pt: number, bold: boolean) => `${bold ? 'bold ' : ''}${pt * 0.3528 * PX_PER_MM}px ${FONT_STACK}`;
+
+/** Word-wraps with the browser's text metrics; very long words (and CJK, which has no spaces) break per character. */
+function canvasLines(text: string, widthMm: number, pt: number, bold = false): string[] {
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.font = canvasFont(pt, bold);
+  const max = widthMm * PX_PER_MM;
+  const out: string[] = [];
+  for (const para of text.split(/\r?\n/)) {
+    let line = '';
+    for (const word of para.split(/(?<= )/)) {
+      if (ctx.measureText(line + word).width <= max) { line += word; continue; }
+      if (line) { out.push(line.trimEnd()); line = ''; }
+      for (const ch of Array.from(word)) {
+        if (ctx.measureText(line + ch).width > max && line) { out.push(line); line = ''; }
+        line += ch;
+      }
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
+function drawCanvasText(doc: Doc, lines: string[], x: number, y: number, widthMm: number, pt: number, color: [number, number, number], bold = false) {
+  const lh = pt * 0.49;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(widthMm * PX_PER_MM);
+  canvas.height = Math.ceil(lines.length * lh * PX_PER_MM);
+  const ctx = canvas.getContext('2d')!;
+  ctx.font = canvasFont(pt, bold);
+  ctx.fillStyle = `rgb(${color.join(',')})`;
+  ctx.textBaseline = 'alphabetic';
+  lines.forEach((l, i) => {
+    const rtl = RTL.test(l);
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+    ctx.textAlign = rtl ? 'right' : 'left';
+    ctx.fillText(l, rtl ? canvas.width : 0, (i + 0.78) * lh * PX_PER_MM);
+  });
+  doc.addImage(canvas.toDataURL('image/png'), 'PNG', x, y, canvas.width / PX_PER_MM, canvas.height / PX_PER_MM, undefined, 'FAST');
+}
+
 const pdfText = (s: Cell) => String(s ?? '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/…/g, '...').replace(/[^\x09\x0a\x20-\x7e\xa0-\xff]/g, '?');
 
 type Doc = import('jspdf').jsPDF;
@@ -216,7 +264,8 @@ class PdfWriter {
     rows.forEach(row => {
       this.ensure(6.5);
       d.setFont('helvetica', 'normal'); d.setFontSize(8.5); d.setTextColor(...SLATE);
-      d.text(pdfText(row.name).slice(0, 32), this.m, this.y + 3);
+      if (needsCanvas(row.name)) drawCanvasText(d, canvasLines(row.name, labelW - 3, 8.5).slice(0, 1), this.m, this.y - 0.2, labelW - 3, 8.5, SLATE);
+      else d.text(pdfText(row.name).slice(0, 32), this.m, this.y + 3);
       d.setFillColor(241, 245, 249); d.roundedRect(this.m + labelW, this.y, barW, 3.6, 1.8, 1.8, 'F');
       if (row.value > 0) { d.setFillColor(...INDIGO); d.roundedRect(this.m + labelW, this.y, Math.max(2, (row.value / top) * barW), 3.6, 1.8, 1.8, 'F'); }
       d.setFont('helvetica', 'bold'); d.text(pdfText(row.label ?? row.value), this.w - this.m, this.y + 3, { align: 'right' });
@@ -241,12 +290,20 @@ class PdfWriter {
     if (!rows.length) { d.setFont('helvetica', 'italic'); d.setTextColor(...MUTED); d.text('No records in this period', this.m + pad, this.y + 5); this.y += 9; return; }
     d.setFont('helvetica', 'normal'); d.setFontSize(7.5);
     rows.forEach((row, ri) => {
-      const lines = row.map((c, i) => d.splitTextToSize(pdfText(c), cw[i] - pad * 2).slice(0, 4) as string[]);
+      const canvasCell = row.map(c => needsCanvas(c));
+      const lines = row.map((c, i) => (canvasCell[i]
+        ? canvasLines(String(c), cw[i] - pad * 2, 7.5)
+        : d.splitTextToSize(pdfText(c), cw[i] - pad * 2)).slice(0, 4) as string[]);
       const rh = Math.max(...lines.map(l => l.length)) * lh + 2.6;
       if (this.y + rh > this.h - 14) { this.newPage(); header(); d.setFont('helvetica', 'normal'); d.setFontSize(7.5); }
       if (ri % 2 === 1) { d.setFillColor(248, 250, 252); d.rect(this.m, this.y, avail, rh, 'F'); }
       d.setTextColor(...SLATE);
-      let x = this.m; lines.forEach((l, i) => { d.text(l, x + pad, this.y + 4.1); x += cw[i]; });
+      let x = this.m;
+      lines.forEach((l, i) => {
+        if (canvasCell[i]) drawCanvasText(d, l, x + pad, this.y + 1.2, cw[i] - pad * 2, 7.5, SLATE);
+        else d.text(l, x + pad, this.y + 4.1);
+        x += cw[i];
+      });
       this.y += rh;
     });
     this.y += 4;

@@ -235,7 +235,13 @@ export const Reports: React.FC = () => {
   const k = report.kpis, p = report.previous;
 
   const canOpen = (view: ViewId) => (VIEW_ROLES[view] as readonly string[]).includes(currentUser.role);
-  const link = (view: ViewId, href: string, label: string) => (canOpen(view) ? { href, hrefLabel: label } : {});
+  // Links carry the report's date range (and optional status) so the target page opens already filtered
+  const link = (view: ViewId, path: string, label: string, status?: string) => {
+    if (!canOpen(view)) return {};
+    const qs = new URLSearchParams({ from, to, ...(status ? { status } : {}) });
+    return { href: `${path}?${qs}`, hrefLabel: label };
+  };
+  const rangeQs = new URLSearchParams({ from, to }).toString();
   const activePreset = PRESETS.find(pr => { const [a, b] = pr.range(); return a === from && b === to; })?.label;
 
   const done = (what: string) => addNotification?.('success', `${what} downloaded`);
@@ -313,9 +319,9 @@ export const Reports: React.FC = () => {
           <Kpi title="Booked hours" value={`${k.bookedHours}h`} icon={Clock} tone="bg-purple-100 text-purple-600"
             sub={`across ${rooms.length} room${rooms.length === 1 ? '' : 's'}`} badge={<DeltaBadge now={k.bookedHours} before={p.bookedHours} />} href="#rooms" hrefLabel="See room utilisation" />
           <Kpi title="Cancellation rate" value={`${k.cancellationRate}%`} icon={AlertCircle} tone="bg-red-100 text-red-600"
-            sub={`${k.cancelled} of ${k.total}`} badge={<DeltaBadge now={k.cancelled} before={p.cancelled} goodWhenDown />} {...link('all-bookings', '/all-bookings', 'Review bookings')} />
+            sub={`${k.cancelled} of ${k.total}`} badge={<DeltaBadge now={k.cancelled} before={p.cancelled} goodWhenDown />} {...link('all-bookings', '/all-bookings', 'Review cancelled bookings', 'CANCELLED')} />
           <Kpi title="IT requests" value={k.itRequests} icon={Monitor} tone="bg-amber-100 text-amber-600"
-            sub={`${k.itPending} pending`} badge={<DeltaBadge now={k.itRequests} before={p.itRequests} />} {...link('it-tasks', '/it-tasks', 'Open IT queue')} />
+            sub={`${k.itPending} pending`} badge={<DeltaBadge now={k.itRequests} before={p.itRequests} />} {...link('it-tasks', '/it-tasks', k.itPending ? `Open IT queue (${k.itPending} pending)` : 'Open IT queue')} />
           <Kpi title="Service requests" value={k.serviceRequests} icon={Coffee} tone="bg-orange-100 text-orange-600"
             sub={`${k.serviceRequestsPending} pending`} badge={<DeltaBadge now={k.serviceRequests} before={p.serviceRequests} />} {...link('admin-services', '/admin-services', 'Open admin services')} />
           <Kpi title="Awaiting approval" value={k.awaitingApproval} icon={Inbox} tone="bg-teal-100 text-teal-600"
@@ -390,7 +396,7 @@ export const Reports: React.FC = () => {
                 <Tooltip contentStyle={TOOLTIP} cursor={{ fill: 'rgba(20,184,166,.08)' }} /><Bar dataKey="count" name="Bookings" fill="#14b8a6" radius={[4, 4, 0, 0]} barSize={34} /></BarChart>
             </ResponsiveContainer></div>
           </Card>
-          <Card title="Booking outcomes" sub="Every status in the period" link={canOpen('all-bookings') ? { href: '/all-bookings', label: 'All bookings' } : undefined} csv={csv('bookings')}>
+          <Card title="Booking outcomes" sub="Every status in the period" link={canOpen('all-bookings') ? { href: `/all-bookings?${rangeQs}`, label: 'All bookings' } : undefined} csv={csv('bookings')}>
             {report.statuses.length ? <Donut data={report.statuses} /> : <Empty text="No bookings" />}
           </Card>
           <Card title="Meeting mode" sub="In person, virtual or hybrid">
@@ -408,7 +414,7 @@ export const Reports: React.FC = () => {
 
       {/* Support */}
       <div id="support" className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-16">
-        <Card title="IT support demand" sub="Status of IT requests" csv={csv('it')} link={canOpen('it-tasks') ? { href: '/it-tasks', label: 'IT queue' } : undefined}>
+        <Card title="IT support demand" sub="Status of IT requests" csv={csv('it')} link={canOpen('it-tasks') ? { href: `/it-tasks?${rangeQs}`, label: 'IT queue' } : undefined}>
           {report.itStatus.length ? (<>
             <Donut data={report.itStatus} />
             {report.platforms.length > 0 && (
@@ -419,7 +425,7 @@ export const Reports: React.FC = () => {
             )}
           </>) : <Empty text="No IT requests in this period" />}
         </Card>
-        <Card title="Administration services" sub="Service requests by status and category" csv={csv('services')} link={canOpen('admin-services') ? { href: '/admin-services', label: 'Service queue' } : undefined}>
+        <Card title="Administration services" sub="Service requests by status and category" csv={csv('services')} link={canOpen('admin-services') ? { href: `/admin-services?${rangeQs}`, label: 'Service queue' } : undefined}>
           {report.serviceStatus.length ? (<>
             <Donut data={report.serviceStatus} />
             <div className="mt-4 flex gap-2 flex-wrap">

@@ -5,6 +5,7 @@ import { format, differenceInMinutes, isBefore } from 'date-fns';
 import { ServiceCategory, ServiceStatus, ServiceRequest, SERVICE_CATEGORY_LABELS } from '../../types';
 import { Coffee, Package, Monitor, PlayCircle, Check, XCircle, AlertTriangle, CheckCircle2, Loader2, ListTodo, Search, Building2, User, Users, CalendarClock, MapPin, FileText, ArchiveRestore } from 'lucide-react';
 import { Pagination } from '../common/Pagination';
+import { useUrlFilters, RangeChip } from '../common/RangeFilter';
 
 const PAGE_SIZE = 6;
 
@@ -51,7 +52,9 @@ function getAggregateStatus(requests: ServiceRequest[]): ServiceStatus {
 
 export const AdminServices: React.FC = () => {
   const { bookings, rooms, updateServiceStatus } = useApp();
-  const [activeTab, setActiveTab] = useState<FilterTab>('all');
+  const urlFilters = useUrlFilters();
+  const [activeTab, setActiveTab] = useState<FilterTab>(() =>
+    (['PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] as string[]).includes(urlFilters.status ?? '') ? (urlFilters.status as FilterTab) : 'all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
@@ -69,6 +72,7 @@ export const AdminServices: React.FC = () => {
     const groups: BookingServiceGroup[] = [];
     bookings.forEach(b => {
       if (!b.serviceRequests || b.serviceRequests.length === 0) return;
+      if (!urlFilters.inRange(b.startTime)) return;
       groups.push({
         bookingId: b.id,
         bookingTitle: b.title,
@@ -99,7 +103,8 @@ export const AdminServices: React.FC = () => {
       if (aUpcoming === 0) return a.startTime.getTime() - b.startTime.getTime();
       return b.startTime.getTime() - a.startTime.getTime();
     });
-  }, [bookings, rooms]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings, rooms, urlFilters.from, urlFilters.to]);
 
   // Count individual requests for stats
   const allRequests = useMemo(() => allGroups.flatMap(g => g.requests), [allGroups]);
@@ -154,6 +159,8 @@ export const AdminServices: React.FC = () => {
         </div>
         <p className="text-sm text-slate-500 mt-1">Manage food, stationery, and equipment requests for meetings</p>
       </div>
+
+      {urlFilters.active && <RangeChip from={urlFilters.from} to={urlFilters.to} onClear={urlFilters.clear} />}
 
       {/* Stats Row — clickable to filter */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

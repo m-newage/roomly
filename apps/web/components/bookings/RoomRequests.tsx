@@ -6,12 +6,14 @@ import { useApp } from '../../context/AppContext';
 import { BookingStatus, Booking, UserRole } from '../../types';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { MeetingModeBadge, roomLabel } from '../shared/MeetingModeBadge';
+import { useUrlFilters, RangeChip } from '../common/RangeFilter';
 
-type Tab = 'pending' | 'decided';
+type Tab = 'pending' | 'rejected';
 
 export const RoomRequests: React.FC = () => {
   const { bookings, rooms, managedUsers, currentUser, updateBookingStatus } = useApp();
-  const [tab, setTab] = useState<Tab>('pending');
+  const urlFilters = useUrlFilters();
+  const [tab, setTab] = useState<Tab>(() => (urlFilters.status === 'REJECTED' ? 'rejected' : 'pending'));
   const [approveTarget, setApproveTarget] = useState<Booking | null>(null);
   const [rejectTarget, setRejectTarget] = useState<Booking | null>(null);
   const [reason, setReason] = useState('');
@@ -21,14 +23,16 @@ export const RoomRequests: React.FC = () => {
   const isApprover = [UserRole.TEAM_LEAD, UserRole.ADMINISTRATION, UserRole.ADMIN].includes(currentUser.role);
 
   const pending = useMemo(
-    () => bookings.filter(b => b.status === BookingStatus.REQUESTED).sort((a, b) => a.startTime.getTime() - b.startTime.getTime()),
-    [bookings]
+    () => bookings.filter(b => b.status === BookingStatus.REQUESTED && urlFilters.inRange(b.startTime)).sort((a, b) => a.startTime.getTime() - b.startTime.getTime()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings, urlFilters.from, urlFilters.to]
   );
-  const decided = useMemo(
-    () => bookings.filter(b => b.status === BookingStatus.REJECTED).sort((a, b) => b.startTime.getTime() - a.startTime.getTime()).slice(0, 30),
-    [bookings]
+  const rejected = useMemo(
+    () => bookings.filter(b => b.status === BookingStatus.REJECTED && urlFilters.inRange(b.startTime)).sort((a, b) => b.startTime.getTime() - a.startTime.getTime()).slice(0, 30),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings, urlFilters.from, urlFilters.to]
   );
-  const list = tab === 'pending' ? pending : decided;
+  const list = tab === 'pending' ? pending : rejected;
 
   const run = async (id: string, status: BookingStatus, note?: string) => {
     setBusy(true);
@@ -65,8 +69,10 @@ export const RoomRequests: React.FC = () => {
         <p className="text-sm text-slate-500 mt-1">Employees&apos; room requests. A room is reserved only after approval.</p>
       </div>
 
+      {urlFilters.active && <RangeChip from={urlFilters.from} to={urlFilters.to} onClear={urlFilters.clear} />}
+
       <div className="flex gap-1 bg-slate-100 p-0.5 rounded-xl w-fit">
-        {([['pending', `Pending (${pending.length})`], ['decided', 'Rejected']] as [Tab, string][]).map(([k, label]) => (
+        {([['pending', `Pending (${pending.length})`], ['rejected', 'Rejected']] as [Tab, string][]).map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)}
             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all ${tab === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
         ))}
@@ -109,7 +115,7 @@ export const RoomRequests: React.FC = () => {
                   {b.agenda && (
                     <p className="text-xs text-slate-500 flex items-start gap-1"><FileText size={12} className="mt-0.5 flex-shrink-0" /><span className="whitespace-pre-wrap">{b.agenda}</span></p>
                   )}
-                  {tab === 'decided' && (
+                  {tab === 'rejected' && (
                     <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-md px-2.5 py-1.5"><span className="font-semibold">Reason:</span> {b.statusNote || 'No reason given'}</p>
                   )}
                 </div>

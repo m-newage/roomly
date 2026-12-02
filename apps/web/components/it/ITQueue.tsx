@@ -1,11 +1,13 @@
 'use client';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
+import { BookingStatus } from '../../types';
 import { format, isBefore, differenceInMinutes } from 'date-fns';
 import { Monitor, Check, Video, Mic, Building2, User, Search, PlayCircle, Send, Link2, AlertTriangle, CheckCircle2, Loader2, ListTodo, Users, Mail, FileText, Shield, CalendarClock, XCircle, Archive, ArchiveRestore, Edit3 } from 'lucide-react';
 import { Pagination } from '../common/Pagination';
 import { isValidUrl } from '../../utils/url';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { useUrlFilters, RangeChip } from '../common/RangeFilter';
 
 const PAGE_SIZE = 5;
 
@@ -16,7 +18,9 @@ export const ITQueue: React.FC = () => {
   const [linkInputs, setLinkInputs] = useState<Record<string, string>>({});
   const [numberInputs, setNumberInputs] = useState<Record<string, string>>({});
   const [passwordInputs, setPasswordInputs] = useState<Record<string, string>>({});
-  const [activeTab, setActiveTab] = useState<FilterTab>('all');
+  const urlFilters = useUrlFilters();
+  const [activeTab, setActiveTab] = useState<FilterTab>(() =>
+    (['PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] as string[]).includes(urlFilters.status ?? '') ? (urlFilters.status as FilterTab) : 'all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [showArchived, setShowArchived] = useState(false);
@@ -29,8 +33,10 @@ export const ITQueue: React.FC = () => {
     const statusPriority: Record<string, number> = { PENDING: 0, IN_PROGRESS: 1, COMPLETED: 2, CANCELLED: 3 };
     const now = Date.now();
     return bookings
+      .filter(b => b.status !== BookingStatus.REQUESTED && b.status !== BookingStatus.REJECTED)
       .filter(b => b.itRequirements.vcRequired || b.itRequirements.avSetup || b.itRequirements.supportStandby)
       .filter(b => showArchived ? b.itRequirements.archived : !b.itRequirements.archived)
+      .filter(b => urlFilters.inRange(b.startTime))
       .sort((a, b) => {
         const pa = statusPriority[a.itRequirements.status] ?? 9;
         const pb = statusPriority[b.itRequirements.status] ?? 9;
@@ -45,7 +51,8 @@ export const ITQueue: React.FC = () => {
         if (aUpcoming === 0) return a.startTime.getTime() - b.startTime.getTime();
         return b.startTime.getTime() - a.startTime.getTime();
       });
-  }, [bookings, showArchived]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings, showArchived, urlFilters.from, urlFilters.to]);
 
   const filtered = useMemo(() => {
     let list = allTasks;
@@ -152,6 +159,8 @@ export const ITQueue: React.FC = () => {
           {showArchived ? 'Viewing Archived' : 'Show Archived'}
         </button>
       </div>
+
+      {urlFilters.active && <RangeChip from={urlFilters.from} to={urlFilters.to} onClear={() => { urlFilters.clear(); setPage(1); }} />}
 
       {/* Stats Row */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
