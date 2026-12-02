@@ -22,7 +22,7 @@ from app.models import (
 )
 from app.schemas.common import CamelModel
 from app.schemas.bookings import BookingCreate, BookingUpdate, ITRequirementsIn, StatusChange
-from app.serializers import booking_out
+from app.serializers import booking_out, booking_view
 from app.services import booking_rules as rules
 from app.services.audit import audit
 from app.services.settings import get_portal
@@ -56,7 +56,7 @@ async def _complete_past(session: Session) -> None:
 
 @router.get("")
 async def list_bookings(
-    _: CurrentUser,
+    actor: CurrentUser,
     session: Session,
     userId: str | None = None,
     roomId: str | None = None,
@@ -87,13 +87,13 @@ async def list_bookings(
     if page and limit:
         total = (await session.execute(select(func.count()).select_from(q.order_by(None).subquery()))).scalar_one()
         rows = (await session.execute(q.offset((page - 1) * limit).limit(limit))).scalars().all()
-        return {"data": [booking_out(b) for b in rows], "total": total, "page": page, "limit": limit}
-    return [booking_out(b) for b in (await session.execute(q)).scalars()]
+        return {"data": [booking_view(b, actor) for b in rows], "total": total, "page": page, "limit": limit}
+    return [booking_view(b, actor) for b in (await session.execute(q)).scalars()]
 
 
 @router.get("/conflicts/check")
 async def check_conflicts(
-    _: CurrentUser,
+    actor: CurrentUser,
     session: Session,
     roomId: str,
     startTime: datetime,
@@ -105,14 +105,14 @@ async def check_conflicts(
     blocked = await rules.blocked_conflicts(session, roomId, startTime, endTime)
     return {
         "hasConflict": bool(conflicts or blocked),
-        "conflicts": [booking_out(b) for b in conflicts],
+        "conflicts": [booking_view(b, actor) for b in conflicts],
         "blocked": [{"id": s.id, "reason": s.reason} for s in blocked],
     }
 
 
 @router.get("/{booking_id}")
-async def get_booking(booking_id: str, _: CurrentUser, session: Session):
-    return booking_out(await _load(session, booking_id))
+async def get_booking(booking_id: str, actor: CurrentUser, session: Session):
+    return booking_view(await _load(session, booking_id), actor)
 
 
 @router.post("", status_code=201)
@@ -234,6 +234,8 @@ async def send_confirmation(booking_id: str, actor: CurrentUser, session: Sessio
     b = await _load(session, booking_id)
     if b.user_id != actor.id and actor.role not in STAFF_ROLES:
         raise HTTPException(403, "Not allowed")
+    if b.status not in (BookingStatus.PENDING, BookingStatus.CONFIRMED):
+        raise rules.conflict("Confirmation emails are only sent for confirmed bookings.")
     room, owner = (await session.get(Room, b.room_id)) if b.room_id else None, await session.get(User, b.user_id)
     await _queue_creation_mail(session, bg, b, room, owner, rules.local_tz(await get_portal(session)))
     return {"success": True}
@@ -262,6 +264,9 @@ async def update_booking(booking_id: str, body: BookingUpdate, actor: CurrentUse
     room_changed = new_room_id != booking.room_id
     participants = body.participants or booking.participants
 
+    if time_changed and booking.room_id and booking.status is not BookingStatus.REQUESTED \
+            and actor.role not in rules.ROOM_BOOKERS:
+        raise HTTPException(403, "An approved room booking can't be rescheduled by the requester. Withdraw it and send a new room request.")
     if portal.get("maintenanceMode"):
         raise HTTPException(503, portal.get("maintenanceMessage") or "Portal is under maintenance.")
     if time_changed:
@@ -381,6 +386,12 @@ async def change_status(booking_id: str, body: StatusChange, actor: CurrentUser,
             if booking.room_id not in rooms:
                 raise HTTPException(404, "Room not found")
             # The slot may have been taken or blocked since the request was made.
+            portal_now = await get_portal(session)
+            if portal_now.get("maintenanceMode"):
+                raise HTTPException(503, portal_now.get("maintenanceMessage") or "Portal is under maintenance.")
+            rules.check_portal_rules(portal_now, booking.start_time, booking.end_time, creating=True)
+            if booking.participants > rooms[booking.room_id].capacity:
+                raise rules.bad("The room no longer has enough capacity for this request.")
             await rules.ensure_slot_free(session, booking.room_id, booking.start_time, booking.end_time, exclude_id=booking.id)
             action, verb = "BOOKING_REQUEST_APPROVED", "Approved room request for"
         elif target is BookingStatus.REJECTED:

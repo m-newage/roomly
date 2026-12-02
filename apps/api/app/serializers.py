@@ -59,3 +59,21 @@ def booking_out(b: Booking) -> dict:
         "serviceRequests": [service_request_out(s) for s in b.service_requests],
         "attachments": [attachment_out(a) for a in b.attachments],
     }
+
+
+def booking_view(b: Booking, viewer: User) -> dict:
+    """booking_out for a specific viewer. Everyone sees the calendar facts (who, when, where, title);
+    meeting passwords, links, member lists, agenda and IT notes only go to people involved in the meeting."""
+    from app.core.deps import STAFF_ROLES
+    from app.models.enums import UserRole
+
+    out = booking_out(b)
+    if b.user_id == viewer.id or viewer.id in (b.attendee_ids or []) or viewer.role in STAFF_ROLES or viewer.role is UserRole.TEAM_LEAD:
+        return out
+    out["notifyEmails"] = []
+    out["agenda"] = None
+    it = out["itRequirements"]
+    for k in ("existingLink", "generatedLink", "meetingNumber", "meetingPassword", "notes"):
+        it[k] = None
+    out["attachments"] = []
+    return out

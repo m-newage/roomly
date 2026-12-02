@@ -21,6 +21,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     // (prevents wiping a freshly stored token from unrelated 401 responses)
     sessionStorage.removeItem('smartbook_token');
     sessionStorage.removeItem('smartbook_auth');
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('roomly:unauthorized'));
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));

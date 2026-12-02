@@ -42,12 +42,14 @@ export const RoomRequests: React.FC = () => {
   const doApprove = async () => {
     if (!approveTarget) return;
     const ok = await run(approveTarget.id, BookingStatus.CONFIRMED);
-    if (ok) setApproveTarget(null); else setApproveTarget(null);
+    if (ok) setApproveTarget(null);
+    return ok;
   };
   const doReject = async () => {
     if (!rejectTarget || !reason.trim()) return;
     const ok = await run(rejectTarget.id, BookingStatus.REJECTED, reason.trim());
     if (ok) { setRejectTarget(null); setReason(''); }
+    return ok;
   };
 
   if (!isApprover) {
@@ -111,7 +113,10 @@ export const RoomRequests: React.FC = () => {
                     <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-md px-2.5 py-1.5"><span className="font-semibold">Reason:</span> {b.statusNote || 'No reason given'}</p>
                   )}
                 </div>
-                {tab === 'pending' && (
+                {tab === 'pending' && b.userId === currentUser.id && (
+                  <p className="text-xs text-slate-500 flex-shrink-0">Waiting for a team lead or administrator</p>
+                )}
+                {tab === 'pending' && b.userId !== currentUser.id && (
                   <div className="flex gap-2 flex-shrink-0">
                     <button onClick={() => { setError(''); setApproveTarget(b); }} disabled={busy}
                       className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg disabled:opacity-50 transition-colors">

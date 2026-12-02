@@ -387,11 +387,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const logout = useCallback(() => {
     setIsAuthenticated(false);
     setCurrentUser(MOCK_USERS[0]);
+    // Drop everything the previous user could see
+    setBookings([]); setAuditLog([]); setBlockedSlots([]); setNotifications([]);
+    setManagedUsers([]); setRooms([]);
     try {
       sessionStorage.removeItem('smartbook_auth');
       sessionStorage.removeItem('smartbook_token');
     } catch {}
   }, []);
+
+  // A 401 from the API (expired or revoked token) returns the user to the login screen
+  useEffect(() => {
+    const onUnauthorized = () => logout();
+    window.addEventListener('roomly:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('roomly:unauthorized', onUnauthorized);
+  }, [logout]);
 
   const restoreSession = useCallback(async (): Promise<boolean> => {
     try {

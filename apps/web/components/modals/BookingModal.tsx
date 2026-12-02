@@ -33,8 +33,6 @@ interface BookingModalProps {
 export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, preSelectedRoom = null, presetMode, preSelectedTime, existingBooking, cloneFrom }) => {
   const { addBooking, addRecurringBookings, editBooking, rooms, bookings, blockedSlots, companies, departments, managedUsers, currentUser, settings, updateUserEmail, addNotification, refreshBooking } = useApp();
   const isEmployee = currentUser.role === UserRole.EMPLOYEE;
-  const canReserveRoom = true; // employees send a room request
-  const canAddMembers = true;
   const maxDuration = settings.maxBookingDuration || 2;
   const isPrivileged = [UserRole.ADMIN, UserRole.RECEPTION, UserRole.IT].includes(currentUser.role);
   const bookableRooms = rooms.filter(r => (!r.restricted || isPrivileged || r.allowedUserIds?.includes(currentUser.id)));
@@ -363,11 +361,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
     if (isOpen && isOnlineMode) setItSectionOpen(true);
   }, [isOpen, isOnlineMode]);
 
-  // In person / hybrid need a room: fall back to the first bookable room when none is selected
+  // Employees may only add members to a meeting that has a room (it becomes a room request)
+  const canAddMembers = !isEmployee || !!selectedRoom;
   useEffect(() => {
-    if (roomRequired && !selectedRoomId && bookableRooms.length > 0) setSelectedRoomId(bookableRooms[0].id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomRequired, selectedRoomId, rooms]);
+    if (!canAddMembers) setAttendeeIds(prev => (prev.length ? [] : prev));
+  }, [canAddMembers]);
 
   if (!isOpen) return null;
 
@@ -746,9 +744,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({ isOpen, onClose, pre
                       ))}
                     </div>
                   </div>
-                  {!canReserveRoom ? (
-                    <div className="md:col-span-3"><p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Only team leads can book conference rooms. You can set up a virtual meeting without a room.</p></div>
-                  ) : (
+                  {(
                   <div className="md:col-span-3 relative">
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Room {roomRequired ? <span className="text-red-400">*</span> : <span className="text-slate-400 font-normal">(optional)</span>}</label>
                     <button

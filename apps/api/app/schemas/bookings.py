@@ -59,7 +59,7 @@ class BookingCreate(CamelModel):
     chair_person: str = Field(min_length=1, max_length=200)
     book_for_user_id: str | None = None
     recurrence_id: str | None = None
-    notify_emails: list[EmailStr] = []
+    notify_emails: list[EmailStr] = Field(default_factory=list, max_length=20)
     attendee_ids: list[str] = Field(default=[], max_length=200)
     agenda: str | None = Field(default=None, max_length=5000)
     it_requirements: ITRequirementsIn | None = None
@@ -84,7 +84,7 @@ class BookingUpdate(CamelModel):
     company: str | None = Field(default=None, min_length=1, max_length=200)
     department: str | None = Field(default=None, min_length=1, max_length=200)
     chair_person: str | None = Field(default=None, min_length=1, max_length=200)
-    notify_emails: list[EmailStr] | None = None
+    notify_emails: list[EmailStr] | None = Field(default=None, max_length=20)
     attendee_ids: list[str] | None = Field(default=None, max_length=200)
     agenda: str | None = Field(default=None, max_length=5000)
     it_requirements: ITRequirementsIn | None = None
