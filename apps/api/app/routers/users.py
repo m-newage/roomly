@@ -90,9 +90,11 @@ async def create_user(body: UserIn, actor: CurrentUser, request: Request, sessio
     audit(session, actor, "USER_CREATED", f'Created user "{body.name}" — Domain: {user.domain_id}, Role: {body.role.value}', client_ip(request))
     try:
         await session.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
         await session.rollback()
-        raise HTTPException(409, "A user with that domain ID already exists")
+        if "domain_id" in str(exc.orig):
+            raise HTTPException(409, "A user with that domain ID already exists")
+        raise HTTPException(400, "Unknown company, department or designation")
     invite_sent = bool(not body.password and body.send_invite and body.active and await _invite(session, bg, user))
     await session.commit()
     return {**user_out(user), "inviteSent": invite_sent}
