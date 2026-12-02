@@ -93,7 +93,7 @@ async def create_user(body: UserIn, actor: CurrentUser, request: Request, sessio
     except IntegrityError as exc:
         await session.rollback()
         if "domain_id" in str(exc.orig):
-            raise HTTPException(409, "A user with that domain ID already exists")
+            raise HTTPException(409, "A user with that user ID already exists")
         raise HTTPException(400, "Unknown company, department or designation")
     invite_sent = bool(not body.password and body.send_invite and body.active and await _invite(session, bg, user))
     await session.commit()
@@ -154,7 +154,7 @@ async def bulk_create(body: BulkIn, actor: CurrentUser, request: Request, sessio
         problem = None
         role = roles.get(r.role.strip().lower().replace(" ", "_") or "employee")
         if not r.name.strip() or not domain:
-            problem = "Name and domain ID are required"
+            problem = "Name and user ID are required"
         elif not _EMAIL_RE.match(r.email.strip()):
             problem = "Invalid e-mail address"
         elif role is None:
@@ -162,7 +162,7 @@ async def bulk_create(body: BulkIn, actor: CurrentUser, request: Request, sessio
         elif r.password and (len(r.password) < 8 or not r.password.strip()):
             problem = "Password must be at least 8 characters"
         elif domain in existing or domain in seen:
-            problem = "Domain ID already exists" if domain in existing else "Duplicate domain ID in this file"
+            problem = "User ID already exists" if domain in existing else "Duplicate user ID in this file"
         refs = {}
         for field, table, label in (("company", companies, "company"), ("department", departments, "department"),
                                     ("designation", designations, "designation")):
@@ -199,7 +199,7 @@ async def bulk_create(body: BulkIn, actor: CurrentUser, request: Request, sessio
                 session.add(user)
                 await session.flush()
         except IntegrityError:
-            errors.append({"row": i, "domainId": domain, "error": "Domain ID already exists"})
+            errors.append({"row": i, "domainId": domain, "error": "User ID already exists"})
             continue
         invited = i not in hashes and await _invite(session, bg, user)
         created.append({"row": i, "domainId": domain, "name": user.name, "inviteSent": invited,
@@ -234,7 +234,7 @@ async def update_user(user_id: str, body: UserPatch, actor: CurrentUser, request
         await session.commit()
     except IntegrityError:
         await session.rollback()
-        raise HTTPException(409, "A user with that domain ID already exists")
+        raise HTTPException(409, "A user with that user ID already exists")
     return user_out(user)
 
 

@@ -11,9 +11,10 @@ import { CalendarView } from '../calendar/CalendarView';
 import { DatePicker } from '../shared/DatePicker';
 import { MeetingModeBadge, roomLabel } from '../shared/MeetingModeBadge';
 import { getClosedDays, getOfficeMinutes, isClosedDay } from '../shared/workingHours';
+import { resolveTz, zonedToInstant } from '../shared/portalTime';
 
 export const Dashboard: React.FC = () => {
-  const { currentUser, bookings, rooms, settings } = useApp();
+  const { currentUser, bookings, rooms, settings, blockedSlots } = useApp();
   const closedDays = getClosedDays(settings);
   const [quickBookMode, setQuickBookMode] = useState<MeetingMode | undefined>(undefined);
   const [mounted, setMounted] = useState(false);
@@ -58,8 +59,9 @@ export const Dashboard: React.FC = () => {
   const handleQuickBook = (mode?: MeetingMode) => {
     if (mode !== 'VIRTUAL' && !selectedRoomId) { setQuickBookError('Please select a room'); return; }
     if (!selectedDate) { setQuickBookError('Please select a date'); return; }
-    const qbTime = new Date(`${selectedDate}T${String(qbHour24).padStart(2, '0')}:${String(qbParsedMinute).padStart(2, '0')}:00`);
-    if (isClosedDay(qbTime, closedDays)) { setQuickBookError(`The office is closed on ${format(qbTime, 'EEEE')}. Pick a working day.`); return; }
+    const portalTz = resolveTz(settings.timezone);
+    const qbTime = zonedToInstant(selectedDate, qbHour24, qbParsedMinute, portalTz);
+    if (isClosedDay(qbTime, closedDays, portalTz)) { setQuickBookError(`The office is closed on ${format(new Date(`${selectedDate}T12:00:00`), 'EEEE')}. Pick a working day.`); return; }
     if (qbTime.getTime() < Date.now()) { setQuickBookError('Cannot book in the past'); return; }
     setQuickBookError('');
     setQuickBookTime(qbTime);
@@ -78,13 +80,15 @@ export const Dashboard: React.FC = () => {
   const myUpcoming = myBookings.filter(b => b.startTime > now).sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
   const pendingITTasks = bookings.filter(b =>
+    b.status !== BookingStatus.REQUESTED && b.status !== BookingStatus.REJECTED &&
     (b.itRequirements.vcRequired || b.itRequirements.avSetup) &&
     b.itRequirements.status === 'PENDING'
   );
 
-  const currentlyOccupiedRoomIds = new Set(
-    activeBookings.filter(b => b.roomId && b.startTime <= now && b.endTime > now).map(b => b.roomId as string)
-  );
+  const currentlyOccupiedRoomIds = new Set<string>([
+    ...activeBookings.filter(b => b.roomId && b.startTime <= now && b.endTime > now).map(b => b.roomId as string),
+    ...blockedSlots.filter(s => s.startTime <= now && s.endTime > now).map(s => s.roomId),
+  ]);
   const physicalRooms = rooms;
   const availableRooms = physicalRooms.filter(r => !currentlyOccupiedRoomIds.has(r.id)).length;
 

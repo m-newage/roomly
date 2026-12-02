@@ -3,12 +3,16 @@ import {
   Booking, BookingStatus, PortalSettings, Room, ServiceCategory, ServiceRequest, ServiceStatus,
   SERVICE_CATEGORY_LABELS, blocksRoom,
 } from '../../types';
-import { getOfficeMinutes, getWorkingDays, isoWeekday } from '../../components/shared/workingHours';
+import { getOfficeMinutes, getWorkingDays } from '../../components/shared/workingHours';
+import { isoWeekday } from '../../components/shared/workingHours';
+import { partsInZone, resolveTz } from '../../components/shared/portalTime';
 
 const HOUR = 3_600_000;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const hoursOf = (b: Booking) => (b.endTime.getTime() - b.startTime.getTime()) / HOUR;
-const hasIt = (b: Booking) => b.itRequirements.vcRequired || b.itRequirements.avSetup || b.itRequirements.supportStandby;
+const hasIt = (b: Booking) =>
+  b.status !== BookingStatus.REQUESTED && b.status !== BookingStatus.REJECTED &&
+  (b.itRequirements.vcRequired || b.itRequirements.avSetup || b.itRequirements.supportStandby);
 
 export interface Kpis {
   total: number;
@@ -102,10 +106,12 @@ const inRange = (b: Booking, from: Date, to: Date) => b.startTime >= from && b.s
 export function buildReport(
   bookings: Booking[],
   rooms: Room[],
-  settings: Pick<PortalSettings, 'workingDays' | 'workStart' | 'workEnd'>,
+  settings: Pick<PortalSettings, 'workingDays' | 'workStart' | 'workEnd'> & { timezone?: string | null },
   fromStr: string,
   toStr: string,
 ): ReportData {
+  const tz = resolveTz(settings.timezone);
+  const isoDay = (d: Date) => partsInZone(d, tz).isoWeekday;
   const from = startOfDay(parseISO(fromStr));
   const to = endOfDay(parseISO(toStr));
   const days = Math.max(1, differenceInCalendarDays(to, from) + 1);
@@ -138,21 +144,28 @@ export function buildReport(
   }).sort((a, b) => b.pct - a.pct || b.bookings - a.bookings);
 
   const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const shownDays = weekdayNames.map((day, i) => ({ day, iso: i + 1 })).filter(d => open.includes(d.iso) || active.some(b => isoWeekday(b.startTime) === d.iso));
+  const shownDays = weekdayNames.map((day, i) => ({ day, iso: i + 1 })).filter(d => open.includes(d.iso) || active.some(b => isoDay(b.startTime) === d.iso));
   const weekdays: WeekdayRow[] = shownDays.map(({ day, iso }) => {
-    const wb = active.filter(b => isoWeekday(b.startTime) === iso);
+    const wb = active.filter(b => isoDay(b.startTime) === iso);
     return { day, iso, count: wb.length, hours: round1(wb.reduce((s, b) => s + hoursOf(b), 0)) };
   });
   const heatmap = roomRows.map(room => ({
     room,
-    counts: shownDays.map(d => active.filter(b => b.roomId === room.id && isoWeekday(b.startTime) === d.iso).length),
+    counts: shownDays.map(d => active.filter(b => b.roomId === room.id && isoDay(b.startTime) === d.iso).length),
   }));
 
   const firstHour = Math.floor(start / 60);
   const lastHour = Math.ceil(end / 60);
   const hourRows: HourRow[] = Array.from({ length: Math.max(1, lastHour - firstHour) }, (_, i) => {
     const hour = firstHour + i;
-    const count = active.filter(b => b.startTime.getHours() <= hour && (b.endTime.getHours() > hour || b.endTime.getDate() !== b.startTime.getDate())).length;
+    // Minute-based overlap in the portal zone; a booking ending at 00:00 runs to minute 1440 of its start day
+    const count = active.filter(b => {
+      const sp = partsInZone(b.startTime, tz);
+      const ep = partsInZone(b.endTime, tz);
+      const startMin = sp.minutes;
+      const endMin = ep.dateStr === sp.dateStr ? ep.minutes : 1440;
+      return startMin < (hour + 1) * 60 && endMin > hour * 60;
+    }).length;
     return { hour, label: `${hour % 12 || 12}${hour >= 12 ? 'PM' : 'AM'}`, count };
   });
 

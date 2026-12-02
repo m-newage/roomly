@@ -20,8 +20,21 @@ export const SettingsPage: React.FC = () => {
     setSaved(false);
   };
 
-  const handleSave = () => {
-    updateSettings(draft);
+  const [error, setError] = useState('');
+
+  const handleSave = async () => {
+    const dur = Number(draft.maxBookingDuration);
+    if (!Number.isFinite(dur) || dur <= 0 || dur > 24) {
+      setError('Max booking duration must be a number greater than 0 and at most 24 hours.');
+      return;
+    }
+    if (draft.timezone) {
+      try { new Intl.DateTimeFormat(undefined, { timeZone: draft.timezone }); }
+      catch { setError(`"${draft.timezone}" is not a valid IANA timezone (e.g. Asia/Kolkata).`); return; }
+    }
+    setError('');
+    const ok = await updateSettings(draft);
+    if (!ok) { setError('Settings could not be saved. See the notification for the server message.'); return; }
     setSaved(true);
     setTimeout(() => setSaved(false), 3000);
   };
@@ -59,6 +72,8 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
 
       <div className="space-y-6">
         {/* General Settings */}

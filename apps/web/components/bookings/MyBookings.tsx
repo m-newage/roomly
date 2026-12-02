@@ -67,7 +67,7 @@ export const MyBookings: React.FC = () => {
       });
     }
 
-    if (filterStatus === 'upcoming') list = list.filter(b => b.startTime > now && b.status !== BookingStatus.CANCELLED && b.status !== BookingStatus.REJECTED);
+    if (filterStatus === 'upcoming') list = list.filter(b => b.startTime > now && b.status !== BookingStatus.CANCELLED && b.status !== BookingStatus.REJECTED).sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
     else if (filterStatus === 'past') list = list.filter(b => b.endTime <= now && b.status !== BookingStatus.CANCELLED && b.status !== BookingStatus.REJECTED && b.status !== BookingStatus.REQUESTED);
     else if (filterStatus === 'cancelled') list = list.filter(b => b.status === BookingStatus.CANCELLED || b.status === BookingStatus.REJECTED);
 

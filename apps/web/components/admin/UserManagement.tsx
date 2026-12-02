@@ -11,9 +11,10 @@ import { Badge } from '../ui/Badge';
 import { Card, CardBody } from '../ui/Card';
 import { usersApi } from '../../services/api';
 import { BulkUserImport } from './BulkUserImport';
+import { roleLabel } from '../shared/roleLabels';
 
 export const UserManagement: React.FC = () => {
-  const { managedUsers, companies, departments, designations, addManagedUser, deleteManagedUser, reloadManagedUsers } = useApp();
+  const { managedUsers, companies, departments, designations, addManagedUser, updateManagedUser, deleteManagedUser, reloadManagedUsers } = useApp();
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   
@@ -25,6 +26,8 @@ export const UserManagement: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const emptyForm: Omit<ManagedUser, 'id'> = { name: '', domainId: '', email: '', role: UserRole.EMPLOYEE, companyId: '', departmentId: '', designationId: '', active: true };
   const [newUser, setNewUser] = useState<Omit<ManagedUser, 'id'>>(emptyForm);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editStatus, setEditStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
   const [resetPasswordTarget, setResetPasswordTarget] = useState<ManagedUser | null>(null);
@@ -53,11 +56,32 @@ export const UserManagement: React.FC = () => {
   const passwordTooShort = newPassword.length > 0 && newPassword.length < 8;
   const handleAddUser = async () => {
     if (!newUser.name || !newUser.domainId || !newUser.email || passwordTooShort) return;
-    const ok = await addManagedUser({ ...newUser, ...(newPassword ? { password: newPassword } : {}) });
+    const { companyId, departmentId, designationId, ...rest } = newUser;
+    const ok = await addManagedUser({
+      ...rest,
+      ...(companyId ? { companyId } : {}),
+      ...(departmentId ? { departmentId } : {}),
+      ...(designationId ? { designationId } : {}),
+      ...(newPassword ? { password: newPassword } : {}),
+    });
     if (!ok) return; // keep the form so nothing has to be retyped
     setNewUser(emptyForm);
     setNewPassword('');
     setShowAddUser(false);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingUser) return;
+    if (!editingUser.name.trim() || !editingUser.domainId.trim() || !editingUser.email.trim()) {
+      setEditStatus({ ok: false, msg: 'Name, user ID and email are required.' });
+      return;
+    }
+    setSavingEdit(true);
+    setEditStatus(null);
+    const ok = await updateManagedUser(editingUser);
+    setSavingEdit(false);
+    if (ok) { setEditingUser(null); setEditStatus({ ok: true, msg: 'User saved.' }); }
+    else setEditStatus({ ok: false, msg: 'Could not save the user. See the notification for details.' });
   };
 
   const getCompanyName = (id: string | undefined) => companies.find(c => c.id === id)?.name || '—';
@@ -93,7 +117,7 @@ export const UserManagement: React.FC = () => {
     };
     return (
       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${styles[role] || 'bg-slate-100 text-slate-600'}`}>
-        {role}
+        {roleLabel(role)}
       </span>
     );
   };
@@ -125,7 +149,7 @@ export const UserManagement: React.FC = () => {
             <h3 className="font-bold text-indigo-900 mb-4 flex items-center gap-2"><Users size={18} /> New User</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
               <Input label="Full Name *" value={newUser.name} onChange={e => setNewUser({ ...newUser, name: e.target.value })} placeholder="e.g. John Doe" />
-              <Input label="Domain ID *" value={newUser.domainId} onChange={e => setNewUser({ ...newUser, domainId: e.target.value })} placeholder="e.g. jdoe" />
+              <Input label="User ID *" value={newUser.domainId} onChange={e => setNewUser({ ...newUser, domainId: e.target.value })} placeholder="e.g. jdoe (used to sign in)" />
               <Input label="Email *" type="email" value={newUser.email} onChange={e => setNewUser({ ...newUser, email: e.target.value })} placeholder="john@example.com" />
             </div>
             <div className="mb-4 max-w-md">
@@ -135,7 +159,7 @@ export const UserManagement: React.FC = () => {
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
-              <Select label="Role" value={newUser.role} onChange={e => setNewUser({ ...newUser, role: e.target.value as UserRole })} options={Object.values(UserRole).map(r => ({ value: r, label: r }))} />
+              <Select label="Role" value={newUser.role} onChange={e => setNewUser({ ...newUser, role: e.target.value as UserRole })} options={Object.values(UserRole).map(r => ({ value: r, label: roleLabel(r) }))} />
               <Select label="Company" value={newUser.companyId} onChange={e => setNewUser({ ...newUser, companyId: e.target.value, departmentId: '', designationId: '' })} options={[{ value: '', label: '— Select —' }, ...companies.filter(c => c.active).map(c => ({ value: c.id, label: c.name }))]} />
               <Select label="Department" value={newUser.departmentId} onChange={e => setNewUser({ ...newUser, departmentId: e.target.value })} disabled={!newUser.companyId} options={[{ value: '', label: '— Select —' }, ...newCompanyDepts.map(d => ({ value: d.id, label: d.name }))]} />
             </div>
@@ -156,13 +180,15 @@ export const UserManagement: React.FC = () => {
         </Card>
       )}
 
+      {editStatus?.ok && <p role="status" className="mb-4 text-sm text-green-700">{editStatus.msg}</p>}
+
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-4 mb-6">
         <div className="flex-1">
-          <Input icon={<Search size={16} />} value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name, domain ID, or email…" />
+          <Input icon={<Search size={16} />} value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name, user ID, or email…" />
         </div>
         <div className="w-full sm:w-48">
-          <Select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} options={[{ value: 'ALL', label: 'All Roles' }, ...Object.values(UserRole).map(r => ({ value: r, label: r }))]} />
+          <Select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} options={[{ value: 'ALL', label: 'All Roles' }, ...Object.values(UserRole).map(r => ({ value: r, label: roleLabel(r) }))]} />
         </div>
       </div>
 
@@ -176,13 +202,17 @@ export const UserManagement: React.FC = () => {
                 <div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
                     <Input label="Full Name *" value={editingUser.name} onChange={e => setEditingUser({ ...editingUser, name: e.target.value })} />
-                    <Input label="Domain ID *" value={editingUser.domainId} onChange={e => setEditingUser({ ...editingUser, domainId: e.target.value })} />
+                    <Input label="User ID *" value={editingUser.domainId} onChange={e => setEditingUser({ ...editingUser, domainId: e.target.value })} />
                     <Input label="Email *" type="email" value={editingUser.email} onChange={e => setEditingUser({ ...editingUser, email: e.target.value })} />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-4">
-                    <Select label="Role" value={editingUser.role} onChange={e => setEditingUser({ ...editingUser, role: e.target.value as UserRole })} options={Object.values(UserRole).map(r => ({ value: r, label: r }))} />
-                    <Button variant="ghost" onClick={() => { setEditingUser(null); }} icon={<X size={14} />}>Cancel</Button>
+                    <Select label="Role" value={editingUser.role} onChange={e => setEditingUser({ ...editingUser, role: e.target.value as UserRole })} options={Object.values(UserRole).map(r => ({ value: r, label: roleLabel(r) }))} />
+                    <div className="flex items-end gap-2">
+                      <Button onClick={handleSaveEdit} disabled={savingEdit}>{savingEdit ? 'Saving…' : 'Save'}</Button>
+                      <Button variant="ghost" onClick={() => { setEditingUser(null); setEditStatus(null); }} icon={<X size={14} />}>Cancel</Button>
+                    </div>
                   </div>
+                  {editStatus && !editStatus.ok && <p role="alert" className="text-sm text-red-600">{editStatus.msg}</p>}
                 </div>
               ) : (
                 /* Display mode */
@@ -224,7 +254,7 @@ export const UserManagement: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={() => { setEditingUser({ ...user }); }} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"><Pencil size={16} /></button>
+                    <button onClick={() => { setEditingUser({ ...user }); setEditStatus(null); }} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"><Pencil size={16} /></button>
                       <button onClick={() => { setResetPasswordTarget(user); setResetPasswordValue(''); setResetPasswordError(''); }} title={user.isLocal ? 'Reset password' : 'Set password'} aria-label={user.isLocal ? 'Reset password' : 'Set password'} className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"><KeyRound size={16} /></button>
                     <button onClick={() => setDeleteTarget(user)} className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"><Trash2 size={16} /></button>
                   </div>
