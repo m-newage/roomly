@@ -7,6 +7,8 @@
     "build": "next build",
     "start": "next start -p 3000",
     "typecheck": "tsc --noEmit",
+    "theme:gen": "node scripts/gen-dark-theme.mjs",
+    "theme:check": "node scripts/gen-dark-theme.mjs --check",
     "lint": "eslint .",
     "test:e2e": "playwright test"
   },

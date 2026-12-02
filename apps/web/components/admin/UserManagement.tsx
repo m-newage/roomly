@@ -133,7 +133,7 @@ export const UserManagement: React.FC = () => {
           <p className="text-slate-500">{managedUsers.length} users total</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="secondary" onClick={() => setShowImport(v => !v)} icon={<FileUp size={16} />}>
+          <Button variant="secondary" onClick={() => setShowImport(true)} icon={<FileUp size={16} />}>
             Import CSV
           </Button>
           <Button onClick={() => setShowAddUser(!showAddUser)} icon={<Plus size={16} />}>

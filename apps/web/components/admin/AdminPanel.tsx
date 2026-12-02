@@ -63,10 +63,9 @@ export const AdminPanel: React.FC = () => {
   const activeBlocks = roomBlocks.filter(b => b.active);
   const activeFacilities = facilityList.filter(f => f.active);
 
-  const handleSaveRoom = () => {
+  const handleSaveRoom = async () => {
     if (!editingRoom) return;
-    updateRoom(editingRoom);
-    setEditingRoom(null);
+    if (await updateRoom(editingRoom)) setEditingRoom(null); // keep the form open when the server rejects it
   };
 
   const toggleEditRoomFacility = (facility: string) => {
@@ -79,9 +78,10 @@ export const AdminPanel: React.FC = () => {
     });
   };
 
-  const handleAddRoom = () => {
+  const handleAddRoom = async () => {
     if (!newRoom.name.trim() || !newRoom.block) return;
-    addRoom({ name: newRoom.name.trim(), block: newRoom.block, type: newRoom.type as any, capacity: newRoom.capacity, facilities: newRoom.facilities, notifyEmail: newRoom.notifyEmail.trim(), imageUrl: `https://picsum.photos/400/300?random=${Date.now()}`, restricted: newRoom.restricted, allowedUserIds: newRoom.restricted ? newRoom.allowedUserIds : [] });
+    const ok = await addRoom({ name: newRoom.name.trim(), block: newRoom.block, type: newRoom.type as any, capacity: newRoom.capacity, facilities: newRoom.facilities, notifyEmail: newRoom.notifyEmail.trim(), imageUrl: `https://picsum.photos/400/300?random=${Date.now()}`, restricted: newRoom.restricted, allowedUserIds: newRoom.restricted ? newRoom.allowedUserIds : [] });
+    if (!ok) return;
     setNewRoom({ name: '', block: activeBlocks[0]?.name || '', type: 'Conference', capacity: 10, facilities: [], notifyEmail: '', restricted: false, allowedUserIds: [] });
     setNewRoomUserSearch('');
     setShowAddRoom(false);
@@ -120,13 +120,14 @@ export const AdminPanel: React.FC = () => {
     setBlockEndTime(format(end, 'HH:mm'));
   };
 
-  const handleBlockSubmit = (e: React.FormEvent) => {
+  const handleBlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!blockRoomId || !blockStart || !blockEnd || blockRangeInvalid) return;
     const note = blockReason.trim();
     if (blockType === 'block' && !note) return;
     const reason = blockType === 'maintenance' ? (note ? `${MAINTENANCE_PREFIX}: ${note}` : MAINTENANCE_PREFIX) : note;
-    addBlockedSlot({ roomId: blockRoomId, startTime: blockStart, endTime: blockEnd, reason, blockedBy: currentUser.name });
+    const ok = await addBlockedSlot({ roomId: blockRoomId, startTime: blockStart, endTime: blockEnd, reason, blockedBy: currentUser.name });
+    if (!ok) return;
     setBlockRoomId('');
     setBlockDate('');
     setBlockEndDate('');
@@ -138,24 +139,22 @@ export const AdminPanel: React.FC = () => {
   };
 
   // Block config handlers
-  const handleAddBlock = () => {
+  const handleAddBlock = async () => {
     if (!newBlock.name.trim() || !newBlock.code.trim()) return;
-    addBlock({ ...newBlock, active: true });
+    if (!(await addBlock({ ...newBlock, active: true }))) return;
     setNewBlock({ name: '', code: '', itEmail: '', receptionEmail: '', adminEmail: '' });
     setShowAddBlock(false);
   };
 
-  const handleSaveBlock = () => {
+  const handleSaveBlock = async () => {
     if (!editingBlock) return;
-    updateBlock(editingBlock);
-    setEditingBlock(null);
+    if (await updateBlock(editingBlock)) setEditingBlock(null);
   };
 
   // Facility handlers
-  const handleAddFacility = () => {
+  const handleAddFacility = async () => {
     if (!newFacilityName.trim()) return;
-    addFacility({ name: newFacilityName.trim(), active: true });
-    setNewFacilityName('');
+    if (await addFacility({ name: newFacilityName.trim(), active: true })) setNewFacilityName('');
   };
 
   const tabs: { key: AdminTab; label: string; icon: React.ReactNode }[] = [
@@ -679,7 +678,7 @@ export const AdminPanel: React.FC = () => {
                         <input type="checkbox" checked={editingFacility.active} onChange={e => setEditingFacility({ ...editingFacility, active: e.target.checked })} className="rounded text-indigo-600" />
                         Active
                       </label>
-                      <button onClick={() => { updateFacility(editingFacility); setEditingFacility(null); }} className="p-1 text-green-600 hover:bg-green-50 rounded"><Save size={14} /></button>
+                      <button onClick={async () => { if (await updateFacility(editingFacility)) setEditingFacility(null); }} className="p-1 text-green-600 hover:bg-green-50 rounded"><Save size={14} /></button>
                       <button onClick={() => setEditingFacility(null)} className="p-1 text-slate-400 hover:bg-slate-100 rounded"><X size={14} /></button>
                     </div>
                   ) : (

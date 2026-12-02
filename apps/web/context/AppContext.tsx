@@ -41,12 +41,12 @@ interface AppContextType extends AppState {
   hasConflict: (roomId: string | null, startTime: Date, endTime: Date, excludeBookingId?: string) => boolean;
 
   // Room Management
-  addRoom: (room: Omit<Room, 'id'>) => void;
-  updateRoom: (room: Room) => void;
+  addRoom: (room: Omit<Room, 'id'>) => Promise<boolean>;
+  updateRoom: (room: Room) => Promise<boolean>;
   deleteRoom: (id: string) => void;
 
   // Blocked Slots
-  addBlockedSlot: (slot: Omit<BlockedSlot, 'id'>) => void;
+  addBlockedSlot: (slot: Omit<BlockedSlot, 'id'>) => Promise<boolean>;
   removeBlockedSlot: (id: string) => void;
 
   // Notifications
@@ -57,7 +57,7 @@ interface AppContextType extends AppState {
   // Utility
   isRoleAllowed: (allowedRoles: UserRole[]) => boolean;
   updateSettings: (updates: Partial<PortalSettings>) => Promise<boolean>;
-  updateSmtpSettings: (updates: Partial<SmtpSettings>) => void;
+  updateSmtpSettings: (updates: Partial<SmtpSettings>) => Promise<boolean>;
 
   // User Management
   addManagedUser: (user: Omit<ManagedUser, 'id'> & { password?: string }) => Promise<boolean>;
@@ -66,24 +66,24 @@ interface AppContextType extends AppState {
   deleteManagedUser: (id: string) => void;
 
   // Company & Department
-  addCompany: (company: Omit<Company, 'id'>) => void;
-  updateCompany: (company: Company) => void;
+  addCompany: (company: Omit<Company, 'id'>) => Promise<boolean>;
+  updateCompany: (company: Company) => Promise<boolean>;
   deleteCompany: (id: string) => void;
-  addDepartment: (dept: Omit<Department, 'id'>) => void;
-  updateDepartment: (dept: Department) => void;
+  addDepartment: (dept: Omit<Department, 'id'>) => Promise<boolean>;
+  updateDepartment: (dept: Department) => Promise<boolean>;
   deleteDepartment: (id: string) => void;
-  addDesignation: (desig: Omit<Designation, 'id'>) => void;
-  updateDesignation: (desig: Designation) => void;
+  addDesignation: (desig: Omit<Designation, 'id'>) => Promise<boolean>;
+  updateDesignation: (desig: Designation) => Promise<boolean>;
   deleteDesignation: (id: string) => void;
 
   // Block Management
-  addBlock: (block: Omit<RoomBlockConfig, 'id'>) => void;
-  updateBlock: (block: RoomBlockConfig) => void;
+  addBlock: (block: Omit<RoomBlockConfig, 'id'>) => Promise<boolean>;
+  updateBlock: (block: RoomBlockConfig) => Promise<boolean>;
   deleteBlock: (id: string) => void;
 
   // Facility Management
-  addFacility: (facility: Omit<Facility, 'id'>) => void;
-  updateFacility: (facility: Facility) => void;
+  addFacility: (facility: Omit<Facility, 'id'>) => Promise<boolean>;
+  updateFacility: (facility: Facility) => Promise<boolean>;
   deleteFacility: (id: string) => void;
 
   // Data refresh
@@ -708,28 +708,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addRoom = useCallback(async (roomData: Omit<Room, 'id'>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) {
       addNotification('error', 'Only admins can add rooms.');
-      return;
+      return false;
     }
     try {
       const newRoom = await roomsApi.create(roomData) as any;
       setRooms(prev => [...prev, newRoom]);
       addNotification('success', `Room "${newRoom.name}" added successfully!`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to add room.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
   const updateRoom = useCallback(async (updatedRoom: Room) => {
     if (!isRoleAllowed([UserRole.ADMIN])) {
       addNotification('error', 'Only admins can update rooms.');
-      return;
+      return false;
     }
     try {
       const room = await roomsApi.update(updatedRoom.id, updatedRoom) as any;
       setRooms(prev => prev.map(r => r.id === room.id ? room : r));
       addNotification('success', `Room "${room.name}" updated.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to update room.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
@@ -752,7 +756,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addBlockedSlot = useCallback(async (slotData: Omit<BlockedSlot, 'id'>) => {
     if (!isRoleAllowed([UserRole.ADMIN])) {
       addNotification('error', 'Only admins can block rooms.');
-      return;
+      return false;
     }
     try {
       const slot = await blockedSlotsApi.create(
@@ -761,8 +765,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setBlockedSlots(prev => [...prev, { ...slot, startTime: new Date(slot.startTime), endTime: new Date(slot.endTime) }]);
       const room = rooms.find(r => r.id === slotData.roomId);
       addNotification('success', `Room "${room?.name}" blocked successfully.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to block room.');
+      return false;
     }
   }, [rooms, currentUser, isRoleAllowed, addNotification]);
 
@@ -799,14 +805,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
 
   const updateSmtpSettings = useCallback(async (updates: Partial<SmtpSettings>) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can modify SMTP settings.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can modify SMTP settings.'); return false; }
     const newSettings = { ...smtpSettings, ...updates };
     try {
       await settingsApi.updateSmtp(newSettings);
       setSmtpSettings(newSettings);
       addNotification('success', 'SMTP settings saved.');
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to save SMTP settings.');
+      return false;
     }
   }, [smtpSettings, currentUser, isRoleAllowed, addNotification]);
 
@@ -859,24 +867,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Company Management
   const addCompany = useCallback(async (data: Omit<Company, 'id'>) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage companies.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage companies.'); return false; }
     try {
       const c = await companiesApi.create(data) as any;
       setCompanies(prev => [...prev, c]);
       addNotification('success', `Company "${c.name}" created.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to create company.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
   const updateCompany = useCallback(async (company: Company) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage companies.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage companies.'); return false; }
     try {
       const updated = await companiesApi.update(company.id, company) as any;
       setCompanies(prev => prev.map(c => c.id === company.id ? updated : c));
       addNotification('success', `Company "${company.name}" updated.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to update company.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
@@ -896,24 +908,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Department Management
   const addDepartment = useCallback(async (data: Omit<Department, 'id'>) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage departments.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage departments.'); return false; }
     try {
       const d = await departmentsApi.create(data) as any;
       setDepartments(prev => [...prev, d]);
       addNotification('success', `Department "${d.name}" created.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to create department.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
   const updateDepartment = useCallback(async (dept: Department) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage departments.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage departments.'); return false; }
     try {
       const updated = await departmentsApi.update(dept.id, dept) as any;
       setDepartments(prev => prev.map(d => d.id === dept.id ? updated : d));
       addNotification('success', `Department "${dept.name}" updated.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to update department.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
@@ -931,24 +947,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Designation Management
   const addDesignation = useCallback(async (data: Omit<Designation, 'id'>) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage designations.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage designations.'); return false; }
     try {
       const d = await designationsApi.create(data) as any;
       setDesignations(prev => [...prev, d]);
       addNotification('success', `Designation "${d.name}" created.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to create designation.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
   const updateDesignation = useCallback(async (desig: Designation) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage designations.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage designations.'); return false; }
     try {
       const updated = await designationsApi.update(desig.id, desig) as any;
       setDesignations(prev => prev.map(d => d.id === desig.id ? updated : d));
       addNotification('success', `Designation "${desig.name}" updated.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to update designation.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
@@ -966,24 +986,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Block Management
   const addBlock = useCallback(async (data: Omit<RoomBlockConfig, 'id'>) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage blocks.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage blocks.'); return false; }
     try {
       const b = await blocksApi.create(data) as any;
       setRoomBlocks(prev => [...prev, b]);
       addNotification('success', `Block "${b.name}" created.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to create block.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
   const updateBlock = useCallback(async (block: RoomBlockConfig) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage blocks.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage blocks.'); return false; }
     try {
       const updated = await blocksApi.update(block.id, block) as any;
       setRoomBlocks(prev => prev.map(b => b.id === block.id ? updated : b));
       addNotification('success', `Block "${block.name}" updated.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to update block.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
@@ -1001,24 +1025,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Facility Management
   const addFacility = useCallback(async (data: Omit<Facility, 'id'>) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage facilities.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage facilities.'); return false; }
     try {
       const f = await facilitiesApi.create(data) as any;
       setFacilityList(prev => [...prev, f]);
       addNotification('success', `Facility "${f.name}" created.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to create facility.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 
   const updateFacility = useCallback(async (facility: Facility) => {
-    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage facilities.'); return; }
+    if (!isRoleAllowed([UserRole.ADMIN])) { addNotification('error', 'Only admins can manage facilities.'); return false; }
     try {
       const updated = await facilitiesApi.update(facility.id, facility) as any;
       setFacilityList(prev => prev.map(f => f.id === facility.id ? updated : f));
       addNotification('success', `Facility "${facility.name}" updated.`);
+      return true;
     } catch (err: any) {
       addNotification('error', err.message || 'Failed to update facility.');
+      return false;
     }
   }, [currentUser, isRoleAllowed, addNotification]);
 

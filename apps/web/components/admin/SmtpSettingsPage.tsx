@@ -20,8 +20,9 @@ export const SmtpSettingsPage: React.FC = () => {
     setTestResult(null);
   };
 
-  const handleSave = () => {
-    updateSmtpSettings(draft);
+  const handleSave = async () => {
+    // Only show "Saved!" when the server accepted it; the failure toast comes from the handler
+    if (!(await updateSmtpSettings(draft))) return;
     setSaved(true);
     setTimeout(() => setSaved(false), 3000);
   };
