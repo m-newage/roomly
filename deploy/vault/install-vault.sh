@@ -76,7 +76,7 @@ Next, ON THIS BOX:
   export VAULT_ADDR="https://${VAULT_HOST}:8200"
   export VAULT_CACERT=/opt/vault/tls/vault.crt
 
-  # 1. Initialise + unseal: run ansible's vault_init.yml (`make dmz-vault-init`) instead — it
+  # 1. Initialise + unseal: run ansible's vault_init.yml (make dmz-vault-init) instead — it
   #    inits with 3 shares / threshold 2 and unseals once.
 
   # 2. Log in with the root token, then wire up Kubernetes auth + load secrets:

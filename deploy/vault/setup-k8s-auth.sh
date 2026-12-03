@@ -38,7 +38,7 @@ type: kubernetes.io/service-account-token
 EOF
 
 echo "==> Waiting for the token to be populated"
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
   kubectl -n vault-auth get secret vault-auth-token -o jsonpath='{.data.token}' 2>/dev/null | grep -q . && break
   sleep 1
 done
