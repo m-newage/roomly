@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -69,6 +70,42 @@ class User(IdMixin, TimestampMixin, Base):
     designation_id: Mapped[str | None] = mapped_column(ForeignKey("designations.id"))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Microsoft Entra identity. Roomly access is granted by approving a (tenant, object id) pair, never by
+    # e-mail address or by membership of the directory alone. Names and e-mails are profile data only.
+    tenant_id: Mapped[str | None] = mapped_column(String(36))
+    object_id: Mapped[str | None] = mapped_column(String(36))
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "object_id", name="uq_users_tenant_object"),
+        CheckConstraint("(tenant_id IS NULL) = (object_id IS NULL)", name="ck_users_entra_pair"),
+    )
+
+
+class LoginTransaction(IdMixin, Base):
+    """A started Microsoft login. Server-side only: holds the nonce and PKCE verifier. One use, short life."""
+    __tablename__ = "login_transactions"
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    browser_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 of the cookie that ties this to one browser
+    nonce: Mapped[str] = mapped_column(String(100))
+    code_verifier: Mapped[str] = mapped_column(String(128))
+    next_path: Mapped[str] = mapped_column(String(200), default="/")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuthSession(IdMixin, Base):
+    """Opaque, revocable application session. Only the SHA-256 of the cookie value is stored."""
+    __tablename__ = "auth_sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # absolute lifetime
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ip_address: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
 
 
 class PasswordResetToken(IdMixin, Base):

@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { Room, Booking, BookingStatus, UserRole, blocksRoom } from '../../types';
-import { format, addDays, isSameDay, startOfWeek, parseISO, isValid } from 'date-fns';
+import { format, addDays, startOfWeek, parseISO, isValid } from 'date-fns';
 import { ChevronLeft, ChevronRight, Users, Monitor, Search, CalendarDays, LayoutList, Clock, Wifi, Tv, Coffee, Eye, EyeOff, Wrench, Video, LocateFixed } from 'lucide-react';
 import { isMaintenanceReason } from '../../utils/blockedSlots';
 import { BookingModal } from '../modals/BookingModal';
@@ -173,12 +173,12 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
 
   const getRoomStatus = (room: Room, date: Date): { label: string; color: string } => {
     const now = new Date();
-    if (!isSameDay(date, now)) return { label: 'N/A', color: 'bg-slate-100 text-slate-500' };
+    if (format(date, 'yyyy-MM-dd') !== partsInZone(now, tz).dateStr) return { label: 'N/A', color: 'bg-slate-100 text-slate-500' };
     const scheduled = roomBookings.get(room.id) ?? [];
     const currentBooking = scheduled.find(b => b.startTime <= now && b.endTime > now);
     if (currentBooking) return { label: 'In Use', color: 'bg-red-100 text-red-700' };
     const nextBooking = scheduled.find(b =>
-      isSameDay(b.startTime, now) && b.startTime > now &&
+      partsInZone(b.startTime, tz).dateStr === partsInZone(now, tz).dateStr && b.startTime > now &&
       b.startTime.getTime() - now.getTime() < 3600000
     );
     if (nextBooking) return { label: `In ${Math.ceil((nextBooking.startTime.getTime() - now.getTime()) / 60000)}m`, color: 'bg-amber-100 text-amber-700' };
@@ -267,7 +267,7 @@ export const CalendarView: React.FC<{ showNavigator?: boolean }> = ({ showNaviga
       bookings: (roomBookings.get(room.id) ?? []).filter(entry => overlaps(entry, gridStart, gridEnd)),
       blocks: (blocksByRoom.get(room.id) ?? []).filter(entry => overlaps(entry, gridStart, gridEnd)),
     }));
-    const virtualDayBookings = unfiltered ? (roomBookings.get(null) ?? []).filter(b => isSameDay(b.startTime, date)) : [];
+    const virtualDayBookings = unfiltered ? (roomBookings.get(null) ?? []).filter(b => partsInZone(b.startTime, tz).dateStr === format(date, 'yyyy-MM-dd')) : [];
 
     return (
       <>

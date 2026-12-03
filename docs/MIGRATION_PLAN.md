@@ -12,6 +12,7 @@ Status: **Milestones 1–3 and the Next.js frontend are implemented** (`apps/api
 | Milestone 2 (IT queue, services, series, attachments) | Done |
 | Milestone 3: email (SMTP + Mailpit dev catcher) | Done |
 | Milestone 3: automatic Zoom/Meet/Teams/Webex link creation | Future (paste-a-link for now) |
+| Microsoft Entra ID sign-in (OIDC + PKCE, approved-user list, server-side sessions, CSRF) | Implemented, mocked-tested; live login unverified. See `docs/MICROSOFT_SIGN_IN.md` |
 | Milestone 3: LDAP login | Future (UI shows "Coming soon") |
 | Push branch / open PR, org repo description and topics | Pending |
 
@@ -214,7 +215,7 @@ Bug hunt (API tests in `apps/api/tests/test_bughunt.py`, 117 API tests in total)
 
 Also done: least-privilege Silo backup user via a bootstrap Job, `age`-encrypted dumps, optional HTTPS off-site copy (`BACKUP_OFFSITE_*`), a non-root `roomly-backup` image, base images pinned by digest, default-deny ingress NetworkPolicy, portal-timezone handling across the calendar, reschedule and dashboard, one confirmation email per recurring series, team leads no longer see others' meeting secrets, room capacity guard.
 
-Open: the new backup Jobs and NetworkPolicy need a real cluster to verify (Silo admin calls, multipart uploads may need `s3:AbortMultipartUpload`, kubelet probes under default-deny); the Silo image is tag-pinned only; the sidebar e2e spec expects a login id named `test`. Future scope (not started): LDAP login, automatic Zoom/Meet/Teams/Webex link creation.
+Open: the new backup Jobs and NetworkPolicy need a real cluster to verify (Silo admin calls, multipart uploads may need `s3:AbortMultipartUpload`, kubelet probes under default-deny); the Silo image is tag-pinned only; the Playwright landing, sidebar and dark-text specs are mocked and pass (9/9); only `admin.spec.ts` needs a live API plus `ROOMLY_E2E_LOGIN_ID`/`ROOMLY_E2E_PASSWORD`. Future scope (not started): LDAP login, automatic Zoom/Meet/Teams/Webex link creation.
 
 ## 12. Suggested sequence
 

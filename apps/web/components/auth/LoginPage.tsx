@@ -5,6 +5,20 @@ import { useApp } from '../../context/AppContext';
 import { authApi } from '../../services/api';
 import styles from './LoginPage.module.css';
 
+// What the user is told for each ?auth_error=<code> the API (or the app, on a 401) sends back.
+const AUTH_MESSAGES: Record<string, string> = {
+  cancelled: 'Microsoft sign-in was cancelled. You were not signed in.',
+  denied: 'Your Microsoft account is not approved for Roomly yet. Ask your administrator or IT team to give you access.',
+  expired: 'That sign-in attempt expired or was already used. Please try again.',
+  failed: 'Microsoft sign-in could not be completed. Please try again, or contact IT if it keeps happening.',
+  unavailable: 'Microsoft sign-in is not available right now. Please contact IT.',
+  session_expired: 'Your session has expired. Please sign in again.',
+};
+
+const MicrosoftMark = () => (
+  <svg width="19" height="19" viewBox="0 0 23 23" aria-hidden="true"><path fill="#f25022" d="M1 1h10v10H1z" /><path fill="#7fba00" d="M12 1h10v10H12z" /><path fill="#00a4ef" d="M1 12h10v10H1z" /><path fill="#ffb900" d="M12 12h10v10H12z" /></svg>
+);
+
 export const LoginPage: React.FC<{ darkMode: boolean; onToggleDarkMode: (origin?: { x: number; y: number }) => void }> = ({ darkMode, onToggleDarkMode }) => {
   const { login, settings } = useApp();
   const [domainId, setDomainId] = useState('');
@@ -17,6 +31,20 @@ export const LoginPage: React.FC<{ darkMode: boolean; onToggleDarkMode: (origin?
   const [resetToken, setResetToken] = useState('');
   const [confirm, setConfirm] = useState('');
   const [notice, setNotice] = useState('');
+  const [providers, setProviders] = useState<{ microsoft: boolean; password: boolean } | null>(null);
+  useEffect(() => {
+    authApi.providers().then(setProviders).catch(() => setProviders(null));
+    const code = new URLSearchParams(window.location.search).get('auth_error');
+    if (code) {
+      setError(AUTH_MESSAGES[code] || AUTH_MESSAGES.failed);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
+  const passwordEnabled = providers ? providers.password : true;
+  const signInWithMicrosoft = () => {
+    // A full-page navigation: the API redirects to Microsoft and the callback comes back through /api.
+    window.location.assign(`/api/auth/microsoft/login?next=${encodeURIComponent(window.location.pathname)}`);
+  };
   useEffect(() => {
     // The token is in the URL fragment, which browsers never send to servers or in Referer headers.
     const token = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('reset');
@@ -105,7 +133,12 @@ export const LoginPage: React.FC<{ darkMode: boolean; onToggleDarkMode: (origin?
               <button className={styles.linkBtn} type="button" onClick={() => { leaveReset(); goTo('signin'); }}><ArrowLeft size={15} aria-hidden="true" /> Back to sign in</button>
             </form>
           )}
-          {mode === 'signin' && <form onSubmit={handleSubmit}>
+          {mode === 'signin' && (providers === null || providers.microsoft) && (
+            <button className={styles.submit} type="button" onClick={signInWithMicrosoft} style={passwordEnabled ? { marginBottom: 20 } : undefined}>
+              <MicrosoftMark /> Sign in with Microsoft
+            </button>
+          )}
+          {mode === 'signin' && passwordEnabled && <form onSubmit={handleSubmit}>
             <label className={styles.label} htmlFor="domain-id">Login ID</label>
             <div className={styles.inputWrap}><UserRound size={19} aria-hidden="true" /><input id="domain-id" type="text" value={domainId} onChange={e => { setDomainId(e.target.value); setError(''); }} placeholder="Enter your login ID" autoComplete="username" /></div>
             <label className={styles.label} htmlFor="password">Password</label>
