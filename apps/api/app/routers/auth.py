@@ -69,8 +69,20 @@ class EmailIn(CamelModel):
     email: str = Field(max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+def _require_password_login() -> None:
+    if not settings.password_login_enabled:
+        raise HTTPException(403, "Password sign-in is disabled. Sign in with Microsoft.")
+
+
+@router.get("/providers")
+async def providers():
+    """What the sign-in page may offer. Public, and never reveals configuration values."""
+    return {"microsoft": settings.microsoft_configured, "password": bool(settings.password_login_enabled)}
+
+
 @router.post("/login")
 async def login(body: LoginIn, request: Request, session: Session):
+    _require_password_login()
     ip = client_ip(request) or "unknown"
     # Keyed by IP and account, so one person guessing passwords is slowed down without locking out
     # everybody who shares the office's public IP address.
@@ -138,6 +150,7 @@ async def update_email(body: EmailIn, user: CurrentUser, request: Request, sessi
 @router.post("/forgot-password")
 async def forgot_password(body: ForgotIn, request: Request, session: Session, bg: BackgroundTasks):
     """Always answers the same way, so it cannot be used to find out which accounts exist."""
+    _require_password_login()
     ip = client_ip(request) or "unknown"
     ident = body.identifier.strip().lower()
     # Per IP (stops one source mailing many accounts), per account (stops many sources flooding one inbox
@@ -170,6 +183,7 @@ async def _send_reset(user_id: str, ip: str) -> None:
 
 @router.post("/reset-password")
 async def reset_password(body: ResetIn, request: Request, session: Session):
+    _require_password_login()
     ip = client_ip(request) or "unknown"
     _throttle(f"reset|{ip}", settings.login_rate_limit)
     found = await pwreset.find_valid(session, body.token)

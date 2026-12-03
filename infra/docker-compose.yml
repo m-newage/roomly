@@ -23,6 +23,11 @@ services:
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-Asia/Kolkata}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       APP_URL: ${APP_URL:-http://localhost:3000}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      MS_TENANT_ID: ${MS_TENANT_ID:-ebd44379-62c4-41c8-8741-80fadcf2379e}
+      MS_CLIENT_ID: ${MS_CLIENT_ID:-21c2f85f-955a-4fc8-a97e-b54f40e4d71d}
+      MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
+      PASSWORD_LOGIN_ENABLED: ${PASSWORD_LOGIN_ENABLED:-}
       UPLOAD_DIR: /data/uploads
     volumes: [uploads:/data/uploads]
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]

@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.db.session import engine
-from app.routers import (attachments, audit, auth, blocked_slots, bookings, reference, rooms, service_requests,
+from app.routers import (attachments, audit, auth, auth_microsoft, blocked_slots, bookings, reference, rooms, service_requests,
                          settings as settings_router, status, users)
 
 
@@ -22,8 +22,8 @@ app = FastAPI(
     title="Roomly API",
     version="0.1.0",
     description="Meeting-room booking backend. Status page at `/`, health probe at `/api/health`, "
-                "detailed status at `/api/status`. Authenticate via `POST /api/auth/login` and send the token "
-                "as `Authorization: Bearer <token>`.",
+                "detailed status at `/api/status`. Sign in with Microsoft at `GET /api/auth/microsoft/login` (cookie session + `X-CSRF-Token`); "
+                "password login (`POST /api/auth/login`, bearer token) only while PASSWORD_LOGIN_ENABLED.",
     lifespan=lifespan,
 )
 app.add_middleware(
@@ -34,7 +34,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, users.router, rooms.router, blocked_slots.router, bookings.router,
+for r in (auth.router, auth_microsoft.router, users.router, rooms.router, blocked_slots.router, bookings.router,
           audit.router, settings_router.router, service_requests.router, attachments.router, status.router, *reference.routers):
     app.include_router(r)
 

@@ -6,6 +6,10 @@ os.environ["DATABASE_URL"] = os.environ.get(
 )
 os.environ["LOGIN_RATE_LIMIT"] = "1000"
 os.environ["RESET_RATE_LIMIT"] = "1000"
+os.environ["PASSWORD_LOGIN_ENABLED"] = "true"
+os.environ["MS_CLIENT_SECRET"] = "test-client-secret-not-real"
+os.environ["APP_URL"] = "http://localhost:3000"
+os.environ["ENVIRONMENT"] = "development"
 
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
@@ -38,7 +42,7 @@ async def _clean():
     yield
     async with SessionLocal() as s:
         await s.execute(text(
-            "TRUNCATE audit_logs, service_requests, booking_attachments, bookings, blocked_slots, "
+            "TRUNCATE login_transactions, auth_sessions, audit_logs, service_requests, booking_attachments, bookings, blocked_slots, "
             "rooms, users, password_reset_tokens, app_settings, companies, departments, designations CASCADE"))
         await s.commit()
 

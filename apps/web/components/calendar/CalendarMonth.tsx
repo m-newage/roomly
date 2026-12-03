@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { useApp } from '../../context/AppContext';
+import { partsInZone, resolveTz } from '../shared/portalTime';
 import { addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameDay, isSameMonth, startOfWeek, startOfMonth } from 'date-fns';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -21,7 +23,7 @@ export function CalendarMonth({ date, weekView, onSelect }: CalendarMonthProps) 
     end: endOfWeek(endOfMonth(month), monday),
   });
   const selectedWeek = startOfWeek(date, monday);
-  const today = new Date();
+  const todayStr = partsInZone(new Date(), resolveTz(useApp().settings.timezone)).dateStr;
 
   return (
     <section aria-label="Month navigator" className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
@@ -54,11 +56,11 @@ export function CalendarMonth({ date, weekView, onSelect }: CalendarMonthProps) 
               key={dateLabel}
               type="button"
               aria-label={dateLabel}
-              aria-current={isSameDay(day, today) ? 'date' : undefined}
+              aria-current={format(day, 'yyyy-MM-dd') === todayStr ? 'date' : undefined}
               aria-pressed={selected}
               className={`mx-auto size-7 rounded-md text-xs font-medium
                 ${selected ? 'bg-indigo-600 text-white' : inWeek ? 'bg-indigo-100 text-indigo-700' : isSameMonth(day, month) ? 'text-slate-700 hover:bg-slate-100' : 'text-slate-500 hover:bg-slate-100'}
-                ${isSameDay(day, today) && !selected ? 'ring-1 ring-inset ring-indigo-500' : ''}
+                ${format(day, 'yyyy-MM-dd') === todayStr && !selected ? 'ring-1 ring-inset ring-indigo-500' : ''}
               `}
               onClick={() => { setBrowsing(null); onSelect(day); }}
             >

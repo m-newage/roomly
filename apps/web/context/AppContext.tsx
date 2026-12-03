@@ -2,7 +2,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
 import { blocksRoom, Booking, Room, User, UserRole, ITRequirements, AuditLogEntry, BlockedSlot, AppNotification, BookingStatus, PortalSettings, SmtpSettings, Company, Department, Designation, ManagedUser, DatabaseSettings, RoomBlockConfig, Facility, ServiceStatus, RecurrenceRule, RecurringBookingsResult, MAX_RECURRING_INSTANCES } from '../types';
 import { partsInZone, resolveTz, zonedToInstant } from '../components/shared/portalTime';
-import { authApi, roomsApi, bookingsApi, usersApi, companiesApi, departmentsApi, designationsApi, blockedSlotsApi, auditApi, settingsApi, blocksApi, facilitiesApi, serviceRequestsApi } from '../services/api';
+import { authApi, clearCsrfCookie, roomsApi, bookingsApi, usersApi, companiesApi, departmentsApi, designationsApi, blockedSlotsApi, auditApi, settingsApi, blocksApi, facilitiesApi, serviceRequestsApi } from '../services/api';
 
 interface AppState {
   currentUser: User;
@@ -393,6 +393,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [refreshData]);
 
   const logout = useCallback(() => {
+    // Revoke the server-side session (Microsoft sign-in). Best effort: the UI signs out regardless.
+    authApi.logout().catch(() => {}).finally(() => clearCsrfCookie());
     setIsAuthenticated(false);
     setCurrentUser(ANONYMOUS_USER);
     // Drop everything the previous user could see
@@ -406,15 +408,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // A 401 from the API (expired or revoked token) returns the user to the login screen
   useEffect(() => {
-    const onUnauthorized = () => logout();
+    const onUnauthorized = () => {
+      // Tell the sign-in page why the user is back there instead of dropping them silently.
+      try { window.history.replaceState(null, '', `${window.location.pathname}?auth_error=session_expired`); } catch {}
+      logout();
+    };
     window.addEventListener('roomly:unauthorized', onUnauthorized);
     return () => window.removeEventListener('roomly:unauthorized', onUnauthorized);
   }, [logout]);
 
   const restoreSession = useCallback(async (): Promise<boolean> => {
     try {
-      const savedToken = sessionStorage.getItem('smartbook_token');
-      if (!savedToken) return false;
+      // A Microsoft session lives in an HttpOnly cookie, so just ask the API who is signed in.
       const user = await authApi.me() as any;
       if (user && user.id) {
         if (user.token) {

@@ -1,19 +1,39 @@
 const API_BASE = '/api';
 
-function getAuthHeaders(): Record<string, string> {
+// Microsoft sign-in uses an HttpOnly session cookie the page cannot read. The API also sets a readable
+// `roomly_csrf` cookie, and every state-changing request must echo it in X-CSRF-Token.
+function csrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const m = document.cookie.match(/(?:^|;\s*)roomly_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+export function clearCsrfCookie() {
+  if (typeof document !== 'undefined') document.cookie = 'roomly_csrf=; Max-Age=0; path=/';
+}
+
+function isStateChanging(method?: string): boolean {
+  return !['GET', 'HEAD', 'OPTIONS'].includes((method || 'GET').toUpperCase());
+}
+
+function getAuthHeaders(method?: string): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = sessionStorage.getItem('smartbook_token');
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
+  const csrf = csrfToken();
+  if (csrf && isStateChanging(method)) headers['X-CSRF-Token'] = csrf;
   return headers;
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers = getAuthHeaders();
-  const hadToken = 'Authorization' in headers;
+  const headers = getAuthHeaders(options?.method);
+  // Either a bearer token (password login) or a cookie session (Microsoft login) counts as "was signed in".
+  const hadToken = 'Authorization' in headers || csrfToken() !== null;
   const res = await fetch(`${API_BASE}${path}`, {
     headers,
+    credentials: 'same-origin',
     ...options,
   });
   if (res.status === 401 && hadToken) {
@@ -47,6 +67,14 @@ export const authApi = {
     request('/auth/login', { method: 'POST', body: JSON.stringify({ domainId, password }) }),
   me: () =>
     request('/auth/me'),
+  providers: () => request<{ microsoft: boolean; password: boolean }>('/auth/providers'),
+  // Plain fetch, not request(): a 401 here (session already gone) must not trigger another sign-out.
+  logout: async () => {
+    const csrf = csrfToken();
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST', credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+    });
+  },
   forgotPassword: (identifier: string) =>
     request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ identifier }) }),
   resetPassword: (token: string, newPassword: string) =>
@@ -251,10 +279,11 @@ export const attachmentsApi = {
     }
     const res = await fetch(`${API_BASE}/bookings/${encodeURIComponent(bookingId)}/attachments`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(csrfToken() ? { 'X-CSRF-Token': csrfToken()! } : {}) },
+      credentials: 'same-origin',
       body: formData,
     });
-    notifyUnauthorized(res.status, !!token);
+    notifyUnauthorized(res.status, !!token || csrfToken() !== null);
     if (!res.ok) {
       const err = await res.json().catch(() => ({ error: res.statusText }));
       throw new Error(err.error || `Upload failed: ${res.status}`);
@@ -280,7 +309,7 @@ export const attachmentsApi = {
     const res = await fetch(`${API_BASE}/attachments/${encodeURIComponent(attachmentId)}/download`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
-    notifyUnauthorized(res.status, !!token);
+    notifyUnauthorized(res.status, !!token || csrfToken() !== null);
     if (!res.ok) throw new Error(`Download failed: ${res.status}`);
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

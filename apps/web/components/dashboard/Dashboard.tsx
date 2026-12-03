@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { UserRole, BookingStatus, Booking, MeetingMode, blocksRoom } from '../../types';
 import { useRouter } from 'next/navigation';
 import { Calendar, Clock, CheckCircle, Monitor, Users, MapPin, ArrowRight, Sun, Sunrise, Moon, Video, ChevronDown, X } from 'lucide-react';
-import { format, isSameDay, differenceInMinutes } from 'date-fns';
+import { format, differenceInMinutes } from 'date-fns';
 import { BookingModal } from '../modals/BookingModal';
 import { CalendarView } from '../calendar/CalendarView';
 import { DatePicker } from '../shared/DatePicker';
@@ -17,6 +17,7 @@ export const Dashboard: React.FC = () => {
   const { currentUser, bookings, rooms, settings, blockedSlots } = useApp();
   const closedDays = getClosedDays(settings);
   const [quickBookMode, setQuickBookMode] = useState<MeetingMode | undefined>(undefined);
+  const portalTz = resolveTz(settings.timezone);
   const [mounted, setMounted] = useState(false);
   const router = useRouter();
 
@@ -63,7 +64,6 @@ export const Dashboard: React.FC = () => {
   const handleQuickBook = (mode?: MeetingMode) => {
     if (mode !== 'VIRTUAL' && !selectedRoomId) { setQuickBookError('Please select a room'); return; }
     if (!selectedDate) { setQuickBookError('Please select a date'); return; }
-    const portalTz = resolveTz(settings.timezone);
     const qbTime = zonedToInstant(selectedDate, qbHour24, qbParsedMinute, portalTz);
     if (isClosedDay(qbTime, closedDays, portalTz)) { setQuickBookError(`The office is closed on ${format(new Date(`${selectedDate}T12:00:00`), 'EEEE')}. Pick a working day.`); return; }
     if (qbTime.getTime() < Date.now()) { setQuickBookError('Cannot book in the past'); return; }
@@ -80,7 +80,7 @@ export const Dashboard: React.FC = () => {
   const isApprover = [UserRole.TEAM_LEAD, UserRole.ADMINISTRATION, UserRole.ADMIN].includes(currentUser.role);
   const requestCount = bookings.filter(b => b.status === BookingStatus.REQUESTED).length;
   const myBookings = activeBookings.filter(b => b.userId === currentUser.id);
-  const todaysBookings = activeBookings.filter(b => isSameDay(b.startTime, now));
+  const todaysBookings = activeBookings.filter(b => partsInZone(b.startTime, portalTz).dateStr === partsInZone(now, portalTz).dateStr);
   const myUpcoming = myBookings.filter(b => b.startTime > now).sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
   const pendingITTasks = bookings.filter(b =>
@@ -110,7 +110,7 @@ export const Dashboard: React.FC = () => {
   const visibleImminent = imminentMeetings.filter(b => !dismissedImminentIds.has(b.id));
 
   // Greeting based on time of day
-  const hour = now.getHours();
+  const hour = partsInZone(now, portalTz).hour;
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const GreetingIcon = hour < 12 ? Sunrise : hour < 17 ? Sun : Moon;
 
@@ -137,7 +137,7 @@ export const Dashboard: React.FC = () => {
   };
 
   const statCards = [
-    { title: "Today's Meetings", value: todaysBookings.length, subtitle: format(now, 'EEEE, MMM d'), icon: Calendar, gradient: 'from-indigo-500 to-indigo-600', bg: 'bg-indigo-50', text: 'text-indigo-600', delay: 0 },
+    { title: "Today's Meetings", value: todaysBookings.length, subtitle: format(new Date(`${partsInZone(now, portalTz).dateStr}T12:00:00`), 'EEEE, MMM d'), icon: Calendar, gradient: 'from-indigo-500 to-indigo-600', bg: 'bg-indigo-50', text: 'text-indigo-600', delay: 0 },
     { title: 'Rooms Available', value: availableRooms, subtitle: `of ${physicalRooms.length} total`, icon: CheckCircle, gradient: 'from-teal-500 to-emerald-600', bg: 'bg-teal-50', text: 'text-teal-600', delay: 80 },
     ...(currentUser.role === UserRole.IT
       ? [{ title: 'Pending IT Tasks', value: pendingITTasks.length, subtitle: pendingITTasks.length > 0 ? 'needs attention' : 'all clear', icon: Monitor, gradient: 'from-amber-500 to-indigo-500', bg: 'bg-amber-50', text: 'text-amber-600', delay: 160 }]
